@@ -124,10 +124,13 @@
     constructor() {
       this.ctx = null;
       this.muted = localStorage.getItem("kgc_muted") === "1";
+      const savedVol = parseFloat(localStorage.getItem("kgc_volume"));
+      this.volume = Number.isFinite(savedVol) ? Math.max(0, Math.min(1, savedVol)) : 0.8;
+      this.hoverSfx = localStorage.getItem("kgc_hover_sfx") !== "0";
     }
 
     ensureContext() {
-      if (this.muted) return null;
+      if (this.muted || this.volume <= 0) return null;
       if (!this.ctx) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (!AudioCtx) return null;
@@ -145,21 +148,43 @@
       return this.muted;
     }
 
+    setVolume(val) {
+      this.volume = Math.max(0, Math.min(1, val));
+      localStorage.setItem("kgc_volume", String(this.volume));
+    }
+
+    toggleHoverSfx() {
+      this.hoverSfx = !this.hoverSfx;
+      localStorage.setItem("kgc_hover_sfx", this.hoverSfx ? "1" : "0");
+      return this.hoverSfx;
+    }
+
     playTone(freq, duration, type = "sine", gainVal = 0.08, delay = 0) {
       const ctx = this.ensureContext();
       if (!ctx) return;
+      const scaledGain = Math.max(0.0002, gainVal * this.volume);
       const now = ctx.currentTime + delay;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = type;
       osc.frequency.setValueAtTime(freq, now);
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.exponentialRampToValueAtTime(gainVal, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(scaledGain, now + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(now);
       osc.stop(now + duration + 0.02);
+    }
+
+    playHover() {
+      if (!this.hoverSfx) return;
+      this.playTone(620, 0.035, "sine", 0.028);
+    }
+
+    playMenuConfirm() {
+      this.playTone(440, 0.1, "triangle", 0.07, 0);
+      this.playTone(659.25, 0.16, "sine", 0.07, 0.05);
     }
 
     playPlace() {
@@ -1410,6 +1435,8 @@
       this.setupResizeObserver();
       this.loadLevel(0);
       this.updateMuteUI();
+      this.updateSoundSettingsUI();
+      this.updateMenuSummary();
 
       this.lastFrameTime = performance.now();
       requestAnimationFrame((t) => this.loop(t));
@@ -1424,6 +1451,7 @@
         prevLevelBtn: document.getElementById("prevLevelBtn"),
         nextLevelBtn: document.getElementById("nextLevelBtn"),
         folioBtn: document.getElementById("folioBtn"),
+        menuBtn: document.getElementById("menuBtn"),
         undoBtn: document.getElementById("undoBtn"),
         clearBtn: document.getElementById("clearBtn"),
         resetBtn: document.getElementById("resetBtn"),
@@ -1436,9 +1464,26 @@
         batchProgressPill: document.getElementById("batchProgressPill"),
         inspectorCoord: document.getElementById("inspectorCoord"),
         inspectorBody: document.getElementById("inspectorBody"),
-        introOverlay: document.getElementById("introOverlay"),
-        startGameBtn: document.getElementById("startGameBtn"),
-        introCodexBtn: document.getElementById("introCodexBtn"),
+        mainMenuOverlay: document.getElementById("mainMenuOverlay"),
+        menuCard: document.getElementById("menuCard"),
+        exitScreen: document.getElementById("exitScreen"),
+        menuPlayBtn: document.getElementById("menuPlayBtn"),
+        menuPlaySub: document.getElementById("menuPlaySub"),
+        menuLevelsBtn: document.getElementById("menuLevelsBtn"),
+        menuHowToBtn: document.getElementById("menuHowToBtn"),
+        menuSoundBtn: document.getElementById("menuSoundBtn"),
+        menuSoundSub: document.getElementById("menuSoundSub"),
+        menuExitBtn: document.getElementById("menuExitBtn"),
+        reopenMenuBtn: document.getElementById("reopenMenuBtn"),
+        menuStarsSummary: document.getElementById("menuStarsSummary"),
+        soundModal: document.getElementById("soundModal"),
+        closeSoundBtn: document.getElementById("closeSoundBtn"),
+        closeSoundDoneBtn: document.getElementById("closeSoundDoneBtn"),
+        soundToggleBtn: document.getElementById("soundToggleBtn"),
+        sfxVolumeRange: document.getElementById("sfxVolumeRange"),
+        sfxVolumeVal: document.getElementById("sfxVolumeVal"),
+        hoverSoundToggleBtn: document.getElementById("hoverSoundToggleBtn"),
+        testSoundBtn: document.getElementById("testSoundBtn"),
         victoryOverlay: document.getElementById("victoryOverlay"),
         victoryTitle: document.getElementById("victoryTitle"),
         victoryStars: document.getElementById("victoryStars"),
@@ -1469,6 +1514,7 @@
       if (stars > prev) {
         this.progress[levelId] = stars;
         localStorage.setItem("kgc_progress", JSON.stringify(this.progress));
+        this.updateMenuSummary();
       }
     }
 
@@ -1546,6 +1592,7 @@
       this.updateHeaderUI();
       this.updateVesselTelemetry();
       this.updateInspector();
+      if (this.dom) this.updateMenuSummary();
     }
 
     recomputeBeams() {
@@ -1779,15 +1826,18 @@
         } else if (k === "m") {
           this.audio.toggleMute();
           this.updateMuteUI();
+          this.updateSoundSettingsUI();
         } else if (k === "escape") {
           this.dom.folioModal.classList.add("hidden");
           this.dom.codexModal.classList.add("hidden");
+          this.dom.soundModal.classList.add("hidden");
           this.removeMode = false;
           this.renderToolDock();
         }
       });
 
       // Header & Modal Buttons
+      this.dom.menuBtn.addEventListener("click", () => this.showMainMenu());
       this.dom.prevLevelBtn.addEventListener("click", () => this.loadLevel(this.levelIndex - 1));
       this.dom.nextLevelBtn.addEventListener("click", () => this.loadLevel(this.levelIndex + 1));
       this.dom.undoBtn.addEventListener("click", () => this.undo());
@@ -1797,17 +1847,64 @@
       this.dom.muteBtn.addEventListener("click", () => {
         this.audio.toggleMute();
         this.updateMuteUI();
+        this.updateSoundSettingsUI();
       });
 
       this.dom.rotateToolBtn.addEventListener("click", () => this.handleRotateShortcut());
       this.dom.eraseToolBtn.addEventListener("click", () => this.toggleRemoveMode());
 
-      this.dom.startGameBtn.addEventListener("click", () => {
-        this.dom.introOverlay.classList.add("hidden");
+      // Main Menu Buttons
+      this.dom.menuPlayBtn.addEventListener("click", () => {
+        this.hideMainMenu();
         this.audio.ensureContext();
+        this.audio.playMenuConfirm();
       });
-      this.dom.introCodexBtn.addEventListener("click", () => {
+      this.dom.menuLevelsBtn.addEventListener("click", () => {
+        this.audio.playMenuConfirm();
+        this.openFolioModal();
+      });
+      this.dom.menuHowToBtn.addEventListener("click", () => {
+        this.audio.playMenuConfirm();
         this.dom.codexModal.classList.remove("hidden");
+      });
+      this.dom.menuSoundBtn.addEventListener("click", () => {
+        this.audio.playMenuConfirm();
+        this.openSoundModal();
+      });
+      this.dom.menuExitBtn.addEventListener("click", () => this.exitStudio());
+      this.dom.reopenMenuBtn.addEventListener("click", () => {
+        this.dom.exitScreen.classList.add("hidden");
+        this.dom.menuCard.classList.remove("hidden");
+        this.audio.playMenuConfirm();
+      });
+
+      // Menu button hover audio feedback
+      document.querySelectorAll(".menu-btn").forEach((btn) => {
+        btn.addEventListener("mouseenter", () => this.audio.playHover());
+      });
+
+      // Sound Settings Modal controls
+      this.dom.closeSoundBtn.addEventListener("click", () => this.dom.soundModal.classList.add("hidden"));
+      this.dom.closeSoundDoneBtn.addEventListener("click", () => this.dom.soundModal.classList.add("hidden"));
+      this.dom.soundToggleBtn.addEventListener("click", () => {
+        this.audio.toggleMute();
+        this.updateMuteUI();
+        this.updateSoundSettingsUI();
+        if (!this.audio.muted) this.audio.playMenuConfirm();
+      });
+      this.dom.sfxVolumeRange.addEventListener("input", (e) => {
+        const pct = Number(e.target.value);
+        this.audio.setVolume(pct / 100);
+        this.updateSoundSettingsUI();
+      });
+      this.dom.hoverSoundToggleBtn.addEventListener("click", () => {
+        this.audio.toggleHoverSfx();
+        this.updateSoundSettingsUI();
+        this.audio.playRotate();
+      });
+      this.dom.testSoundBtn.addEventListener("click", () => {
+        this.audio.ensureContext();
+        this.audio.playVesselLocked();
       });
 
       this.dom.folioBtn.addEventListener("click", () => this.openFolioModal());
@@ -1859,7 +1956,7 @@
       this.lastFrameTime = now;
       this.time += dt;
 
-      if (!this.batchWon && this.dom.introOverlay.classList.contains("hidden")) {
+      if (!this.batchWon && this.dom.mainMenuOverlay.classList.contains("hidden")) {
         this.batchElapsed += dt;
       }
 
@@ -2157,6 +2254,58 @@
       }
     }
 
+    showMainMenu() {
+      this.dom.exitScreen.classList.add("hidden");
+      this.dom.menuCard.classList.remove("hidden");
+      this.updateMenuSummary();
+      this.updateSoundSettingsUI();
+      this.dom.mainMenuOverlay.classList.remove("hidden");
+      this.audio.playMenuConfirm();
+    }
+
+    hideMainMenu() {
+      this.dom.mainMenuOverlay.classList.add("hidden");
+    }
+
+    openSoundModal() {
+      this.updateSoundSettingsUI();
+      this.dom.soundModal.classList.remove("hidden");
+    }
+
+    updateSoundSettingsUI() {
+      const pct = Math.round(this.audio.volume * 100);
+      this.dom.sfxVolumeRange.value = String(pct);
+      this.dom.sfxVolumeVal.textContent = `${pct}%`;
+
+      const audioOn = !this.audio.muted;
+      this.dom.soundToggleBtn.textContent = audioOn ? "ON" : "MUTED";
+      this.dom.soundToggleBtn.classList.toggle("on", audioOn);
+
+      this.dom.hoverSoundToggleBtn.textContent = this.audio.hoverSfx ? "ON" : "OFF";
+      this.dom.hoverSoundToggleBtn.classList.toggle("on", this.audio.hoverSfx);
+
+      this.dom.menuSoundSub.textContent = audioOn ? `Audio Active · ${pct}%` : "Audio Muted";
+    }
+
+    updateMenuSummary() {
+      const totalStars = LEVELS.reduce((acc, lvl) => acc + (this.progress[lvl.id] || 0), 0);
+      const maxStars = LEVELS.length * 3;
+      this.dom.menuStarsSummary.textContent = `${totalStars} / ${maxStars} Stars Earned`;
+      const curLvl = LEVELS[this.levelIndex];
+      this.dom.menuPlaySub.textContent = `Level ${this.levelIndex + 1}: ${curLvl.title}`;
+    }
+
+    exitStudio() {
+      this.audio.playRemove();
+      this.dom.menuCard.classList.add("hidden");
+      this.dom.exitScreen.classList.remove("hidden");
+      try {
+        window.close();
+      } catch {
+        // Browser tabs not opened via script stay on the graceful Exit screen
+      }
+    }
+
     openFolioModal() {
       const grid = this.dom.folioGrid;
       grid.innerHTML = "";
@@ -2178,8 +2327,9 @@
         `;
         btn.addEventListener("click", () => {
           this.dom.folioModal.classList.add("hidden");
-          this.dom.introOverlay.classList.add("hidden");
+          this.hideMainMenu();
           this.loadLevel(idx);
+          this.updateMenuSummary();
         });
         grid.appendChild(btn);
       });

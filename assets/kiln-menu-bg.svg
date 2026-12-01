@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <radialGradient id="furnaceCore" cx="50%" cy="62%" r="48%">
+      <stop offset="0%" stop-color="#ffb347" stop-opacity="0.95"/>
+      <stop offset="28%" stop-color="#ff6a1a" stop-opacity="0.72"/>
+      <stop offset="62%" stop-color="#7a240c" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#140906" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="roomVignette" cx="50%" cy="52%" r="68%">
+      <stop offset="0%" stop-color="#2c160e" stop-opacity="0.25"/>
+      <stop offset="65%" stop-color="#170b07" stop-opacity="0.86"/>
+      <stop offset="100%" stop-color="#0b0503" stop-opacity="0.98"/>
+    </radialGradient>
+    <linearGradient id="brickArch" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#4a2819"/>
+      <stop offset="50%" stop-color="#2b160d"/>
+      <stop offset="100%" stop-color="#150a06"/>
+    </linearGradient>
+    <linearGradient id="vaseCeladon" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#74f7b8"/>
+      <stop offset="55%" stop-color="#279668"/>
+      <stop offset="100%" stop-color="#0f3c2b"/>
+    </linearGradient>
+    <linearGradient id="vaseCobalt" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6ce2ff"/>
+      <stop offset="55%" stop-color="#1e7ab8"/>
+      <stop offset="100%" stop-color="#0c2d4a"/>
+    </linearGradient>
+    <linearGradient id="vaseEmber" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffd98c"/>
+      <stop offset="55%" stop-color="#d4631e"/>
+      <stop offset="100%" stop-color="#521d08"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Studio Wall -->
+  <rect width="1600" height="900" fill="#140a07"/>
+
+  <!-- Subtle Firebrick Courses -->
+  <g stroke="#29150d" stroke-width="3" opacity="0.55">
+    <path d="M0 120 H1600 M0 210 H1600 M0 300 H1600 M0 390 H1600 M0 480 H1600 M0 570 H1600 M0 660 H1600 M0 750 H1600"/>
+    <path d="M180 0 V120 M420 0 V120 M700 0 V120 M980 0 V120 M1260 0 V120 M1480 0 V120"/>
+    <path d="M90 120 V210 M310 120 V210 M560 120 V210 M840 120 V210 M1120 120 V210 M1390 120 V210"/>
+    <path d="M210 210 V300 M490 210 V300 M1180 210 V300 M1440 210 V300"/>
+    <path d="M120 300 V390 M360 300 V390 M1280 300 V390 M1510 300 V390"/>
+  </g>
+
+  <!-- Outer Kiln Dome Structure -->
+  <path d="M360 880 L390 420 C405 180 580 75 800 75 C1020 75 1195 180 1210 420 L1240 880 Z"
+        fill="url(#brickArch)" stroke="#693b23" stroke-width="6"/>
+
+  <!-- Inner Glowing Kiln Arch Chamber -->
+  <path d="M470 840 L488 470 C500 280 630 185 800 185 C970 185 1100 280 1112 470 L1130 840 Z"
+        fill="#1a0c07" stroke="#9e6d32" stroke-width="5"/>
+
+  <!-- Furnace Fire Glow -->
+  <ellipse cx="800" cy="590" rx="460" ry="370" fill="url(#furnaceCore)"/>
+
+  <!-- Kiln Shelf & Glazed Ceramic Vessels Inside Arch -->
+  <rect x="495" y="675" width="610" height="22" rx="4" fill="#3a2015" stroke="#855829" stroke-width="2"/>
+  <rect x="470" y="810" width="660" height="36" rx="5" fill="#2b170f" stroke="#663d24" stroke-width="2"/>
+
+  <!-- Optical Beams Crossing the Kiln Arch -->
+  <g stroke-linecap="round" opacity="0.72">
+    <line x1="490" y1="530" x2="770" y2="395" stroke="#ff7b24" stroke-width="8"/>
+    <line x1="490" y1="530" x2="770" y2="395" stroke="#fff0d4" stroke-width="2.5"/>
+    <line x1="770" y1="395" x2="1080" y2="565" stroke="#34eb89" stroke-width="8"/>
+    <line x1="770" y1="395" x2="1080" y2="565" stroke="#eafff4" stroke-width="2.5"/>
+    <line x1="1105" y1="455" x2="770" y2="395" stroke="#22c8ff" stroke-width="6"/>
+    <line x1="1105" y1="455" x2="770" y2="395" stroke="#eefbff" stroke-width="2"/>
+  </g>
+
+  <!-- Central Prism Diamond -->
+  <polygon points="770,362 803,395 770,428 737,395" fill="rgba(255,245,215,0.22)" stroke="#f7d682" stroke-width="3"/>
+
+  <!-- Left Cobalt Amphora -->
+  <path d="M565 675 L625 675 L635 615 C638 585 615 568 610 550 L614 532 L576 532 L580 550 C575 568 552 585 555 615 Z"
+        fill="url(#vaseCobalt)" stroke="#9feaff" stroke-width="2"/>
+
+  <!-- Center Celadon Moon Jar -->
+  <path d="M752 675 L848 675 L842 660 C892 642 895 558 836 535 L842 512 L758 512 L764 535 C705 558 708 642 758 660 Z"
+        fill="url(#vaseCeladon)" stroke="#b5ffe0" stroke-width="2.5"/>
+
+  <!-- Right Ember Vase -->
+  <path d="M965 675 L1025 675 L1030 620 C1032 595 1012 580 1007 562 L1012 544 L978 544 L983 562 C978 580 958 595 960 620 Z"
+        fill="url(#vaseEmber)" stroke="#ffe0a6" stroke-width="2"/>
+
+  <!-- Vignette -->
+  <rect width="1600" height="900" fill="url(#roomVignette)"/>
+</svg>

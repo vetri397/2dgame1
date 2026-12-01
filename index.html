@@ -42,6 +42,7 @@
       </div>
 
       <div class="header-actions">
+        <button id="menuBtn" class="action-btn" title="Return to Main Menu">Menu</button>
         <button id="undoBtn" class="action-btn" title="Undo last action (Z)">Undo</button>
         <button id="clearBtn" class="action-btn" title="Remove all placed optics">Clear</button>
         <button id="resetBtn" class="action-btn" title="Reset level">Reset</button>
@@ -55,35 +56,6 @@
       <section class="chamber-stage">
         <div class="canvas-frame" id="canvasFrame">
           <canvas id="kilnCanvas" aria-label="Kiln-Glaze Collimator Interactive Board"></canvas>
-
-          <!-- Intro Splash Overlay -->
-          <div id="introOverlay" class="overlay-backdrop">
-            <div class="modal-card intro-card">
-              <img src="assets/kiln-crest.svg" alt="Kiln Crest" class="intro-crest" />
-              <h2>Kiln-Glaze Collimator</h2>
-              <p class="intro-tagline">
-                Channel thermal oxide beams through quartz prisms, mixers, and collimating lenses to vitrify every ceramic vessel in the kiln.
-              </p>
-              <div class="intro-pillars">
-                <div class="pillar">
-                  <strong>1. Route Beams</strong>
-                  <span>Place &amp; rotate refractory mirrors and splitters.</span>
-                </div>
-                <div class="pillar">
-                  <strong>2. Blend Oxides</strong>
-                  <span>Combine Ember, Cobalt, and Copper inside Mixers.</span>
-                </div>
-                <div class="pillar">
-                  <strong>3. Collimate Fire</strong>
-                  <span>Focus beams through Lenses for High-Fire glazes.</span>
-                </div>
-              </div>
-              <div class="intro-buttons">
-                <button id="startGameBtn" class="primary-btn">Enter the Kiln</button>
-                <button id="introCodexBtn" class="secondary-btn">Read Codex</button>
-              </div>
-            </div>
-          </div>
 
           <!-- Victory Overlay -->
           <div id="victoryOverlay" class="overlay-backdrop hidden">
@@ -211,6 +183,144 @@
         </div>
       </aside>
     </main>
+  </div>
+
+  <!-- Full-Screen Interactive Main Menu -->
+  <div id="mainMenuOverlay" class="main-menu-overlay" role="dialog" aria-label="Kiln-Glaze Collimator Main Menu">
+    <div class="kiln-bg-layer" aria-hidden="true"></div>
+    <div class="kiln-hearth-glow" aria-hidden="true"></div>
+    <div class="kiln-embers" aria-hidden="true">
+      <span class="ember-mote"></span>
+      <span class="ember-mote"></span>
+      <span class="ember-mote"></span>
+      <span class="ember-mote"></span>
+      <span class="ember-mote"></span>
+      <span class="ember-mote"></span>
+      <span class="ember-mote"></span>
+      <span class="ember-mote"></span>
+    </div>
+
+    <div id="menuCard" class="main-menu-panel">
+      <div class="menu-crest-wrap">
+        <img src="assets/kiln-crest.svg" alt="Kiln-Glaze Collimator Crest" class="menu-crest" />
+      </div>
+      <div class="menu-kicker">OPTICAL CERAMIC PUZZLE STUDIO</div>
+      <h1 class="menu-title">KILN-GLAZE COLLIMATOR</h1>
+      <p class="menu-subtitle">Channel glowing oxide beams, blend ceramic glazes, and fire stoneware vessels to perfection.</p>
+
+      <nav class="menu-nav" aria-label="Main Menu Actions">
+        <button id="menuPlayBtn" class="menu-btn menu-btn-primary">
+          <span class="menu-btn-icon">🔥</span>
+          <span class="menu-btn-text">
+            <strong>Play</strong>
+            <small id="menuPlaySub">Enter Firing Chamber</small>
+          </span>
+          <span class="menu-btn-arrow">▶</span>
+        </button>
+
+        <button id="menuLevelsBtn" class="menu-btn">
+          <span class="menu-btn-icon">🏺</span>
+          <span class="menu-btn-text">
+            <strong>Level Selection</strong>
+            <small>8 Firing Batches · Kiln Folio</small>
+          </span>
+          <span class="menu-btn-arrow">›</span>
+        </button>
+
+        <button id="menuHowToBtn" class="menu-btn">
+          <span class="menu-btn-icon">📜</span>
+          <span class="menu-btn-text">
+            <strong>How to Play</strong>
+            <small>Optics, Mixing &amp; Collimation Guide</small>
+          </span>
+          <span class="menu-btn-arrow">›</span>
+        </button>
+
+        <button id="menuSoundBtn" class="menu-btn">
+          <span class="menu-btn-icon">🔔</span>
+          <span class="menu-btn-text">
+            <strong>Sound Settings</strong>
+            <small id="menuSoundSub">Audio Active · 80%</small>
+          </span>
+          <span class="menu-btn-arrow">›</span>
+        </button>
+
+        <button id="menuExitBtn" class="menu-btn menu-btn-exit">
+          <span class="menu-btn-icon">🚪</span>
+          <span class="menu-btn-text">
+            <strong>Exit</strong>
+            <small>Bank Kiln &amp; End Session</small>
+          </span>
+          <span class="menu-btn-arrow">✕</span>
+        </button>
+      </nav>
+
+      <div class="menu-footer-note">
+        <span>Progress auto-saved locally</span>
+        <span>·</span>
+        <span id="menuStarsSummary">0 / 24 Stars Earned</span>
+      </div>
+    </div>
+
+    <!-- Graceful Exit Confirmation View -->
+    <div id="exitScreen" class="main-menu-panel exit-panel hidden">
+      <img src="assets/glaze-seal.svg" alt="Kiln Seal" class="exit-seal" />
+      <div class="menu-kicker">SESSION ENDED</div>
+      <h2 class="exit-title">Kiln Embers Banked</h2>
+      <p class="menu-subtitle">
+        Your progress and studio settings are saved. You may safely close this browser tab, or re-ignite the kiln below.
+      </p>
+      <button id="reopenMenuBtn" class="menu-btn menu-btn-primary">
+        <span class="menu-btn-icon">🔥</span>
+        <span class="menu-btn-text">
+          <strong>Return to Main Menu</strong>
+          <small>Re-open Kiln-Glaze Collimator</small>
+        </span>
+        <span class="menu-btn-arrow">▶</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Sound Settings Modal -->
+  <div id="soundModal" class="overlay-backdrop hidden">
+    <div class="modal-card sound-card">
+      <div class="modal-top">
+        <div>
+          <div class="modal-kicker">STUDIO ACOUSTICS</div>
+          <h2>Sound Settings</h2>
+        </div>
+        <button id="closeSoundBtn" class="icon-btn" aria-label="Close Sound Settings">✕</button>
+      </div>
+      <div class="sound-controls">
+        <div class="sound-row">
+          <div>
+            <strong>Master Audio</strong>
+            <p class="sound-desc">Enable or mute all ceramic chimes and firing cues.</p>
+          </div>
+          <button id="soundToggleBtn" class="toggle-pill on">ON</button>
+        </div>
+
+        <div class="sound-row slider-row">
+          <div class="slider-header">
+            <strong>Effects Volume</strong>
+            <span id="sfxVolumeVal" class="volume-badge">80%</span>
+          </div>
+          <input id="sfxVolumeRange" type="range" min="0" max="100" step="5" value="80" aria-label="Effects Volume" />
+        </div>
+
+        <div class="sound-row">
+          <div>
+            <strong>Menu Hover Chimes</strong>
+            <p class="sound-desc">Subtle warm ticks when gliding across menu buttons.</p>
+          </div>
+          <button id="hoverSoundToggleBtn" class="toggle-pill on">ON</button>
+        </div>
+      </div>
+      <div class="sound-footer">
+        <button id="testSoundBtn" class="secondary-btn">Test Ceramic Chime</button>
+        <button id="closeSoundDoneBtn" class="primary-btn">Save &amp; Close</button>
+      </div>
+    </div>
   </div>
 
   <!-- Kiln Folio (Level Select) Modal -->
