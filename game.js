@@ -280,6 +280,267 @@
   }
 
   // =========================================================================
+  // 4B. PARTICLE BEAM SYSTEM (PARALLEL GOLDEN KILN RAYS + BEAM ENERGY)
+  // =========================================================================
+  class ParticleBeamSystem {
+    constructor(rayCount = 5, particleCount = 140) {
+      this.rayCount = rayCount;
+      this.bounds = { leftX: 40, rightX: 760, topY: 40, bottomY: 520 };
+
+      this.rays = Array.from({ length: rayCount }, (_, i) => ({
+        index: i,
+        fracY: (i + 0.5) / rayCount,
+        y: 0,
+        speed: 0.22 + (i % 3) * 0.045,
+        phase: i * 1.35,
+        pulses: [i * 0.19, (i * 0.19 + 0.34) % 1, (i * 0.19 + 0.68) % 1]
+      }));
+
+      this.rayParticles = Array.from({ length: particleCount }, (_, i) =>
+        this.createRayParticle(i % rayCount, Math.random())
+      );
+
+      this.segmentMotes = [];
+      this.maxSegmentMotes = 110;
+      this.moteAccumulator = 0;
+    }
+
+    createRayParticle(rayIndex, startFracX = 0) {
+      return {
+        rayIndex,
+        fracX: startFracX,
+        speed: 0.18 + Math.random() * 0.18,
+        yOffset: (Math.random() - 0.5) * 4.5,
+        amp: 0.8 + Math.random() * 1.8,
+        freq: 3 + Math.random() * 4,
+        phase: Math.random() * Math.PI * 2,
+        size: 1.3 + Math.random() * 2.1,
+        tail: 10 + Math.random() * 18,
+        alpha: 0.45 + Math.random() * 0.5
+      };
+    }
+
+    configureChamber(leftX, rightX, topY, bottomY) {
+      this.bounds.leftX = leftX;
+      this.bounds.rightX = rightX;
+      this.bounds.topY = topY;
+      this.bounds.bottomY = bottomY;
+      const spanY = Math.max(40, bottomY - topY);
+      for (const ray of this.rays) {
+        ray.y = topY + ray.fracY * spanY;
+      }
+    }
+
+    clearSegmentMotes() {
+      this.segmentMotes.length = 0;
+    }
+
+    update(dt, segments = [], originX = 0, originY = 0, cellSize = 70) {
+      // Advance smooth traveling energy wave pulses along parallel golden rays
+      for (const ray of this.rays) {
+        for (let i = 0; i < ray.pulses.length; i++) {
+          ray.pulses[i] = (ray.pulses[i] + ray.speed * dt) % 1;
+        }
+      }
+
+      // Advance continuous horizontal golden beam particles
+      for (const p of this.rayParticles) {
+        p.fracX += p.speed * dt;
+        if (p.fracX >= 1) {
+          p.fracX -= 1;
+          p.yOffset = (Math.random() - 0.5) * 4.5;
+          p.alpha = 0.45 + Math.random() * 0.5;
+        }
+      }
+
+      // Spawn & advance kinetic motes along active puzzle beam segments
+      if (segments && segments.length > 0) {
+        this.moteAccumulator += dt * Math.min(48, segments.length * 4.5);
+        while (this.moteAccumulator >= 1) {
+          this.moteAccumulator -= 1;
+          const seg = segments[Math.floor(Math.random() * segments.length)];
+          const oxide = OXIDES[seg.color] || OXIDES[1];
+          const x1 = originX + seg.x1 * cellSize;
+          const y1 = originY + seg.y1 * cellSize;
+          const x2 = originX + seg.x2 * cellSize;
+          const y2 = originY + seg.y2 * cellSize;
+          const dx = x2 - x1;
+          const dy = y2 - y1;
+          const len = Math.hypot(dx, dy);
+          if (len > 4) {
+            const speed = seg.collimated ? 230 : 145;
+            if (this.segmentMotes.length >= this.maxSegmentMotes) {
+              this.segmentMotes.shift();
+            }
+            this.segmentMotes.push({
+              x: x1,
+              y: y1,
+              vx: (dx / len) * speed,
+              vy: (dy / len) * speed,
+              life: len / speed,
+              maxLife: len / speed,
+              color: oxide.hex,
+              size: seg.collimated ? 2.4 : 1.8
+            });
+          }
+        }
+      }
+
+      for (let i = this.segmentMotes.length - 1; i >= 0; i--) {
+        const m = this.segmentMotes[i];
+        m.x += m.vx * dt;
+        m.y += m.vy * dt;
+        m.life -= dt;
+        if (m.life <= 0) {
+          this.segmentMotes.splice(i, 1);
+        }
+      }
+    }
+
+    drawGoldenRays(ctx, time) {
+      const { leftX, rightX } = this.bounds;
+      const spanX = Math.max(40, rightX - leftX);
+
+      ctx.save();
+
+      // Draw left-side golden intake emitters mounted along left chamber edge
+      for (const ray of this.rays) {
+        const py = ray.y;
+        const pulse = 0.78 + 0.22 * Math.sin(time * 3.4 + ray.phase);
+
+        // Emitter housing on left wall
+        ctx.fillStyle = "#2b1910";
+        ctx.strokeStyle = "#d9a448";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(leftX - 4, py, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Glowing golden aperture flare
+        const portGlow = ctx.createRadialGradient(leftX, py, 1, leftX, py, 16);
+        portGlow.addColorStop(0, `rgba(255, 244, 194, ${0.85 * pulse})`);
+        portGlow.addColorStop(0.45, `rgba(255, 190, 64, ${0.45 * pulse})`);
+        portGlow.addColorStop(1, "rgba(255, 145, 24, 0)");
+        ctx.fillStyle = portGlow;
+        ctx.beginPath();
+        ctx.arc(leftX, py, 16, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Additive luminous golden rays, wave pulses, and particles
+      ctx.globalCompositeOperation = "lighter";
+      ctx.lineCap = "round";
+
+      for (const ray of this.rays) {
+        const y = ray.y;
+        const shimmer = 0.84 + 0.16 * Math.sin(time * 2.6 + ray.phase);
+
+        // Outer golden-amber atmospheric bloom
+        const beamGrad = ctx.createLinearGradient(leftX, y, rightX, y);
+        beamGrad.addColorStop(0, `rgba(255, 200, 74, ${0.2 * shimmer})`);
+        beamGrad.addColorStop(0.5, `rgba(255, 184, 58, ${0.12 * shimmer})`);
+        beamGrad.addColorStop(1, `rgba(255, 150, 38, ${0.05 * shimmer})`);
+        ctx.strokeStyle = beamGrad;
+        ctx.lineWidth = 14;
+        ctx.beginPath();
+        ctx.moveTo(leftX, y);
+        ctx.lineTo(rightX, y);
+        ctx.stroke();
+
+        // Main golden light ray body
+        const coreGrad = ctx.createLinearGradient(leftX, y, rightX, y);
+        coreGrad.addColorStop(0, `rgba(255, 226, 118, ${0.38 * shimmer})`);
+        coreGrad.addColorStop(0.6, `rgba(255, 202, 84, ${0.26 * shimmer})`);
+        coreGrad.addColorStop(1, `rgba(255, 178, 56, ${0.1 * shimmer})`);
+        ctx.strokeStyle = coreGrad;
+        ctx.lineWidth = 4.2;
+        ctx.beginPath();
+        ctx.moveTo(leftX, y);
+        ctx.lineTo(rightX, y);
+        ctx.stroke();
+
+        // Fine white-gold laser filament
+        ctx.strokeStyle = `rgba(255, 250, 220, ${0.42 * shimmer})`;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(leftX, y);
+        ctx.lineTo(rightX, y);
+        ctx.stroke();
+
+        // Smooth continuous traveling golden energy wave pulses
+        for (const u of ray.pulses) {
+          const px = leftX + u * spanX;
+          const pulseLen = 58;
+          const xStart = Math.max(leftX, px - pulseLen);
+          const xEnd = Math.min(rightX, px + 14);
+          if (xEnd <= xStart) continue;
+
+          const edgeFade = Math.sin(u * Math.PI);
+          const wGrad = ctx.createLinearGradient(xStart, y, xEnd, y);
+          wGrad.addColorStop(0, "rgba(255, 210, 90, 0)");
+          wGrad.addColorStop(0.7, `rgba(255, 236, 158, ${0.52 * edgeFade})`);
+          wGrad.addColorStop(1, "rgba(255, 255, 240, 0)");
+
+          ctx.strokeStyle = wGrad;
+          ctx.lineWidth = 6.5;
+          ctx.beginPath();
+          ctx.moveTo(xStart, y);
+          ctx.lineTo(xEnd, y);
+          ctx.stroke();
+        }
+      }
+
+      // Draw continuous golden particles riding along the parallel rays
+      for (const p of this.rayParticles) {
+        const ray = this.rays[p.rayIndex];
+        if (!ray) continue;
+        const px = leftX + p.fracX * spanX;
+        const py = ray.y + p.yOffset + Math.sin(time * p.freq + p.phase) * p.amp;
+        const edgeFade = Math.min(1, p.fracX * 8) * Math.min(1, (1 - p.fracX) * 5);
+        const a = p.alpha * edgeFade;
+        if (a <= 0.01) continue;
+
+        // Motion-streak tail behind particle
+        const tailX = Math.max(leftX, px - p.tail);
+        const tailGrad = ctx.createLinearGradient(tailX, py, px, py);
+        tailGrad.addColorStop(0, "rgba(255, 195, 65, 0)");
+        tailGrad.addColorStop(1, `rgba(255, 235, 150, ${a * 0.72})`);
+        ctx.strokeStyle = tailGrad;
+        ctx.lineWidth = p.size * 0.9;
+        ctx.beginPath();
+        ctx.moveTo(tailX, py);
+        ctx.lineTo(px, py);
+        ctx.stroke();
+
+        // Luminous particle head
+        ctx.fillStyle = `rgba(255, 248, 206, ${a})`;
+        ctx.beginPath();
+        ctx.arc(px, py, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
+    drawSegmentParticles(ctx) {
+      if (this.segmentMotes.length === 0) return;
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (const m of this.segmentMotes) {
+        const lifeFrac = Math.max(0, Math.min(1, m.life / m.maxLife));
+        const alpha = Math.sin(lifeFrac * Math.PI);
+        ctx.globalAlpha = alpha * 0.9;
+        ctx.fillStyle = m.color;
+        ctx.beginPath();
+        ctx.arc(m.x, m.y, m.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  // =========================================================================
   // 5. OPTICAL BEAM SOLVER
   // =========================================================================
   class BeamEngine {
@@ -626,11 +887,12 @@
   // 7. CANVAS RENDERER
   // =========================================================================
   class KilnRenderer {
-    constructor(canvas, assets, particles) {
+    constructor(canvas, assets, particles, particleBeams) {
       this.canvas = canvas;
       this.ctx = canvas.getContext("2d");
       this.assets = assets;
       this.particles = particles;
+      this.particleBeams = particleBeams;
       this.dpr = 1;
       this.width = 800;
       this.height = 560;
@@ -665,6 +927,15 @@
       const boardH = this.cellSize * GRID_ROWS;
       this.originX = Math.floor((this.width - boardW) / 2);
       this.originY = Math.floor((this.height - boardH) / 2);
+
+      if (this.particleBeams) {
+        this.particleBeams.configureChamber(
+          this.originX - 8,
+          this.originX + boardW + 6,
+          this.originY + 12,
+          this.originY + boardH - 12
+        );
+      }
     }
 
     screenToCell(clientX, clientY) {
@@ -693,10 +964,16 @@
       this.drawKilnEnvironment(ctx, state.time);
       this.drawChamberBackdrop(ctx, state.time);
       this.drawGrid(ctx, state);
+      if (this.particleBeams) {
+        this.particleBeams.drawGoldenRays(ctx, state.time);
+      }
       this.drawBeams(ctx, state.beamResult.segments, state.time);
       this.drawActiveNodeFlares(ctx, state.beamResult.activeNodes, state.time);
       this.drawCells(ctx, state);
       this.drawHoverGhost(ctx, state);
+      if (this.particleBeams) {
+        this.particleBeams.drawSegmentParticles(ctx);
+      }
       this.particles.draw(ctx);
 
       ctx.restore();
@@ -1562,11 +1839,12 @@
 
       this.audio = new AudioEngine();
       this.particles = new ParticleSystem();
+      this.particleBeams = new ParticleBeamSystem(5, 140);
       this.beamEngine = new BeamEngine();
 
       this.canvas = document.getElementById("kilnCanvas");
       this.canvasFrame = document.getElementById("canvasFrame");
-      this.renderer = new KilnRenderer(this.canvas, this.assets, this.particles);
+      this.renderer = new KilnRenderer(this.canvas, this.assets, this.particles, this.particleBeams);
 
       this.levelIndex = 0;
       this.grid = [];
@@ -1698,6 +1976,7 @@
       this.initialInventory = { ...lvl.inventory };
       this.undoStack = [];
       this.particles.clear();
+      this.particleBeams.clearSegmentMotes();
       this.batchElapsed = 0;
       this.batchWon = false;
       this.selectedCell = null;
@@ -2119,6 +2398,13 @@
 
       this.updateVessels(dt);
       this.particles.update(dt);
+      this.particleBeams.update(
+        dt,
+        this.beamResult.segments,
+        this.renderer.originX,
+        this.renderer.originY,
+        this.renderer.cellSize
+      );
       this.renderer.render({
         grid: this.grid,
         beamResult: this.beamResult,
