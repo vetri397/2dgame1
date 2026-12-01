@@ -12,21 +12,27 @@
     <!-- Top Studio Header -->
     <header class="topbar">
       <div class="brand">
-        <img src="assets/kiln-crest.svg" alt="Kiln-Glaze Collimator Crest" class="brand-crest" />
+        <div class="crest-halo">
+          <img src="assets/kiln-crest.svg" alt="Kiln-Glaze Collimator Crest" class="brand-crest" />
+        </div>
         <div class="brand-text">
           <h1>Kiln-Glaze Collimator</h1>
-          <span class="brand-sub">OPTICAL CERAMIC FIRING STUDIO</span>
+          <span class="brand-sub">
+            <span class="hearth-dot" aria-hidden="true"></span>
+            POTTERY KILN OPTICAL STUDIO
+          </span>
         </div>
       </div>
 
-      <div class="batch-controls">
-        <button id="prevLevelBtn" class="icon-btn" title="Previous Batch" aria-label="Previous Batch">◀</button>
+      <div class="batch-controls" aria-label="Level Indicator and Navigation">
+        <button id="prevLevelBtn" class="icon-btn" title="Previous Level" aria-label="Previous Level">◀</button>
         <button id="folioBtn" class="folio-btn" title="Open Kiln Folio (Level Select)">
-          <span class="folio-tag" id="levelBadge">BATCH I</span>
+          <span class="folio-tag" id="levelBadge">LEVEL 1 / 8</span>
+          <span class="folio-sep">·</span>
           <span class="folio-title" id="levelTitle">First Firing</span>
           <span class="folio-caret">▾</span>
         </button>
-        <button id="nextLevelBtn" class="icon-btn" title="Next Batch" aria-label="Next Batch">▶</button>
+        <button id="nextLevelBtn" class="icon-btn" title="Next Level" aria-label="Next Level">▶</button>
         <div class="par-pill" id="parReadout" title="Optics placed vs Master Par">
           <span class="par-label">OPTICS</span>
           <span class="par-value" id="opticsUsedVal">0</span>
@@ -38,7 +44,7 @@
       <div class="header-actions">
         <button id="undoBtn" class="action-btn" title="Undo last action (Z)">Undo</button>
         <button id="clearBtn" class="action-btn" title="Remove all placed optics">Clear</button>
-        <button id="resetBtn" class="action-btn" title="Reset batch">Reset</button>
+        <button id="resetBtn" class="action-btn" title="Reset level">Reset</button>
         <button id="codexBtn" class="action-btn accent-outline" title="Open Kiln Codex (?)">Codex</button>
         <button id="muteBtn" class="icon-btn" title="Toggle Audio (M)" aria-label="Toggle Sound">🔊</button>
       </div>
@@ -125,6 +131,16 @@
               <span>Remove <kbd>X</kbd></span>
             </button>
           </div>
+        </div>
+
+        <!-- Control Instructions Bar -->
+        <div class="controls-banner" aria-label="Control Instructions">
+          <div class="control-chip"><kbd>Click</kbd><span>Place or Rotate Optic</span></div>
+          <div class="control-chip"><kbd>Drag</kbd><span>Reposition Optic</span></div>
+          <div class="control-chip"><kbd>Right-Click</kbd><span>Remove to Tray</span></div>
+          <div class="control-chip"><kbd>1</kbd>–<kbd>4</kbd><span>Select Tool</span></div>
+          <div class="control-chip"><kbd>R</kbd><span>Rotate</span></div>
+          <div class="control-chip"><kbd>Z</kbd><span>Undo</span></div>
         </div>
       </section>
 

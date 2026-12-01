@@ -666,39 +666,51 @@
     }
 
     drawChamberBackdrop(ctx, time) {
-      // Warm ambient kiln glow behind board
+      // Warm glowing orange kiln hearth ambiance behind board
       const cx = this.width * 0.5;
       const cy = this.height * 0.5;
       const boardW = this.cellSize * GRID_COLS;
       const boardH = this.cellSize * GRID_ROWS;
 
-      const bgGrad = ctx.createRadialGradient(cx, cy, 40, cx, cy, Math.max(boardW, boardH) * 0.78);
-      bgGrad.addColorStop(0, "rgba(255, 118, 42, 0.08)");
-      bgGrad.addColorStop(0.65, "rgba(70, 32, 18, 0.06)");
-      bgGrad.addColorStop(1, "rgba(10, 7, 6, 0.45)");
+      const bgGrad = ctx.createRadialGradient(cx, cy, 40, cx, cy, Math.max(boardW, boardH) * 0.82);
+      bgGrad.addColorStop(0, "rgba(255, 118, 32, 0.14)");
+      bgGrad.addColorStop(0.55, "rgba(92, 42, 18, 0.12)");
+      bgGrad.addColorStop(1, "rgba(18, 9, 6, 0.58)");
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, this.width, this.height);
 
-      // Brass chamber frame around grid
-      const framePad = 8;
-      ctx.fillStyle = "#140e0c";
-      ctx.strokeStyle = "#4d3626";
-      ctx.lineWidth = 2;
-      this.roundRect(
-        ctx,
-        this.originX - framePad,
-        this.originY - framePad,
-        boardW + framePad * 2,
-        boardH + framePad * 2,
-        10
-      );
+      // Dark brown stoneware & golden brass chamber bezel around grid
+      const framePad = 10;
+      const fx = this.originX - framePad;
+      const fy = this.originY - framePad;
+      const fw = boardW + framePad * 2;
+      const fh = boardH + framePad * 2;
+
+      ctx.fillStyle = "#1b100b";
+      ctx.strokeStyle = "#8a6129";
+      ctx.lineWidth = 2.2;
+      this.roundRect(ctx, fx, fy, fw, fh, 12);
       ctx.fill();
       ctx.stroke();
 
-      // Subtle animated hearth shimmer along frame corners
-      const pulse = 0.28 + 0.1 * Math.sin(time * 2.1);
-      ctx.strokeStyle = `rgba(218, 152, 74, ${pulse})`;
-      ctx.lineWidth = 1;
+      // Golden brass corner rivets
+      ctx.fillStyle = "#e6b450";
+      const inset = 5;
+      for (const [rx, ry] of [
+        [fx + inset, fy + inset],
+        [fx + fw - inset, fy + inset],
+        [fx + inset, fy + fh - inset],
+        [fx + fw - inset, fy + fh - inset]
+      ]) {
+        ctx.beginPath();
+        ctx.arc(rx, ry, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Subtle animated glowing-orange hearth shimmer along inner rim
+      const pulse = 0.32 + 0.12 * Math.sin(time * 2.1);
+      ctx.strokeStyle = `rgba(255, 138, 48, ${pulse})`;
+      ctx.lineWidth = 1.2;
       this.roundRect(
         ctx,
         this.originX - 3,
@@ -1973,7 +1985,7 @@
     // =========================================================================
     updateHeaderUI() {
       const lvl = LEVELS[this.levelIndex];
-      this.dom.levelBadge.textContent = `BATCH ${ROMAN_NUMERALS[this.levelIndex] || lvl.id}`;
+      this.dom.levelBadge.textContent = `LEVEL ${this.levelIndex + 1} / ${LEVELS.length}`;
       this.dom.levelTitle.textContent = lvl.title;
       this.dom.prevLevelBtn.disabled = this.levelIndex === 0;
       this.dom.nextLevelBtn.disabled = this.levelIndex === LEVELS.length - 1;
