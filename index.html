@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kiln-Glaze Collimator</title>
+  <link rel="icon" type="image/svg+xml" href="assets/kiln-crest.svg" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Studio Header -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="assets/kiln-crest.svg" alt="Kiln-Glaze Collimator Crest" class="brand-crest" />
+        <div class="brand-text">
+          <h1>Kiln-Glaze Collimator</h1>
+          <span class="brand-sub">OPTICAL CERAMIC FIRING STUDIO</span>
+        </div>
+      </div>
+
+      <div class="batch-controls">
+        <button id="prevLevelBtn" class="icon-btn" title="Previous Batch" aria-label="Previous Batch">◀</button>
+        <button id="folioBtn" class="folio-btn" title="Open Kiln Folio (Level Select)">
+          <span class="folio-tag" id="levelBadge">BATCH I</span>
+          <span class="folio-title" id="levelTitle">First Firing</span>
+          <span class="folio-caret">▾</span>
+        </button>
+        <button id="nextLevelBtn" class="icon-btn" title="Next Batch" aria-label="Next Batch">▶</button>
+        <div class="par-pill" id="parReadout" title="Optics placed vs Master Par">
+          <span class="par-label">OPTICS</span>
+          <span class="par-value" id="opticsUsedVal">0</span>
+          <span class="par-sep">/</span>
+          <span class="par-target" id="opticsParVal">2</span>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button id="undoBtn" class="action-btn" title="Undo last action (Z)">Undo</button>
+        <button id="clearBtn" class="action-btn" title="Remove all placed optics">Clear</button>
+        <button id="resetBtn" class="action-btn" title="Reset batch">Reset</button>
+        <button id="codexBtn" class="action-btn accent-outline" title="Open Kiln Codex (?)">Codex</button>
+        <button id="muteBtn" class="icon-btn" title="Toggle Audio (M)" aria-label="Toggle Sound">🔊</button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="studio-layout">
+      <section class="chamber-stage">
+        <div class="canvas-frame" id="canvasFrame">
+          <canvas id="kilnCanvas" aria-label="Kiln-Glaze Collimator Interactive Board"></canvas>
+
+          <!-- Intro Splash Overlay -->
+          <div id="introOverlay" class="overlay-backdrop">
+            <div class="modal-card intro-card">
+              <img src="assets/kiln-crest.svg" alt="Kiln Crest" class="intro-crest" />
+              <h2>Kiln-Glaze Collimator</h2>
+              <p class="intro-tagline">
+                Channel thermal oxide beams through quartz prisms, mixers, and collimating lenses to vitrify every ceramic vessel in the kiln.
+              </p>
+              <div class="intro-pillars">
+                <div class="pillar">
+                  <strong>1. Route Beams</strong>
+                  <span>Place &amp; rotate refractory mirrors and splitters.</span>
+                </div>
+                <div class="pillar">
+                  <strong>2. Blend Oxides</strong>
+                  <span>Combine Ember, Cobalt, and Copper inside Mixers.</span>
+                </div>
+                <div class="pillar">
+                  <strong>3. Collimate Fire</strong>
+                  <span>Focus beams through Lenses for High-Fire glazes.</span>
+                </div>
+              </div>
+              <div class="intro-buttons">
+                <button id="startGameBtn" class="primary-btn">Enter the Kiln</button>
+                <button id="introCodexBtn" class="secondary-btn">Read Codex</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Victory Overlay -->
+          <div id="victoryOverlay" class="overlay-backdrop hidden">
+            <div class="modal-card victory-card">
+              <img src="assets/glaze-seal.svg" alt="Master Potter Seal" class="victory-seal" />
+              <div class="victory-kicker">BATCH VITRIFIED</div>
+              <h2 id="victoryTitle">First Firing Complete</h2>
+              <div class="stars-row" id="victoryStars" aria-label="Star rating">
+                <span class="star">★</span>
+                <span class="star">★</span>
+                <span class="star">★</span>
+              </div>
+              <div class="victory-stats">
+                <div class="stat-box">
+                  <span class="stat-label">OPTICS PLACED</span>
+                  <span class="stat-val" id="victoryOptics">2 / 2</span>
+                </div>
+                <div class="stat-box">
+                  <span class="stat-label">FIRING TIME</span>
+                  <span class="stat-val" id="victoryTime">00:18</span>
+                </div>
+              </div>
+              <p class="victory-note" id="victoryNote">Clean optical alignment achieved within master par.</p>
+              <div class="victory-actions">
+                <button id="replayBatchBtn" class="secondary-btn">Replay Batch</button>
+                <button id="nextBatchBtn" class="primary-btn">Next Batch ▶</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Optical Tool Dock -->
+        <div class="tool-dock" id="toolDock">
+          <div class="tool-group" id="toolButtons">
+            <!-- Populated dynamically by game.js -->
+          </div>
+          <div class="dock-divider"></div>
+          <div class="utility-group">
+            <button id="rotateToolBtn" class="util-btn" title="Rotate hovered/selected optic (R)">
+              <span class="util-icon">↻</span>
+              <span>Rotate <kbd>R</kbd></span>
+            </button>
+            <button id="eraseToolBtn" class="util-btn" title="Remove placed optics on click (X)">
+              <span class="util-icon">✕</span>
+              <span>Remove <kbd>X</kbd></span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Telemetry & Chemistry Panel -->
+      <aside class="telemetry-panel">
+        <div class="panel-card">
+          <div class="panel-header">
+            <h3>Batch Vessels</h3>
+            <span class="batch-status-pill" id="batchProgressPill">0 / 1 Fired</span>
+          </div>
+          <div id="vesselList" class="vessel-list">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-header">
+            <h3>Chamber Inspector</h3>
+            <span class="coord-badge" id="inspectorCoord">--</span>
+          </div>
+          <div id="inspectorBody" class="inspector-body">
+            <p class="muted-hint">Hover or select any tile on the kiln grid to inspect its optical properties or target glaze formula.</p>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-header">
+            <h3>Oxide Glaze Chart</h3>
+          </div>
+          <div class="chemistry-grid">
+            <div class="chem-row">
+              <span class="swatch ember"></span><span>Ember</span>
+              <span class="op">+</span>
+              <span class="swatch cobalt"></span><span>Cobalt</span>
+              <span class="op">=</span>
+              <span class="swatch celadon"></span><strong>Celadon</strong>
+            </div>
+            <div class="chem-row">
+              <span class="swatch ember"></span><span>Ember</span>
+              <span class="op">+</span>
+              <span class="swatch copper"></span><span>Copper</span>
+              <span class="op">=</span>
+              <span class="swatch gilt"></span><strong>Gilt</strong>
+            </div>
+            <div class="chem-row">
+              <span class="swatch cobalt"></span><span>Cobalt</span>
+              <span class="op">+</span>
+              <span class="swatch copper"></span><span>Copper</span>
+              <span class="op">=</span>
+              <span class="swatch amethyst"></span><strong>Amethyst</strong>
+            </div>
+            <div class="chem-row">
+              <span class="tri-dots">
+                <span class="swatch ember"></span>
+                <span class="swatch cobalt"></span>
+                <span class="swatch copper"></span>
+              </span>
+              <span>All Three</span>
+              <span class="op">=</span>
+              <span class="swatch porcelain"></span><strong>Porcelain</strong>
+            </div>
+          </div>
+          <div class="controls-strip">
+            <span><strong>Click</strong> Place / Rotate</span>
+            <span><strong>Right-Click</strong> Remove</span>
+            <span><strong>Drag</strong> Move Optic</span>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Kiln Folio (Level Select) Modal -->
+  <div id="folioModal" class="overlay-backdrop hidden">
+    <div class="modal-card folio-card">
+      <div class="modal-top">
+        <div>
+          <div class="modal-kicker">KILN FOLIO</div>
+          <h2>Select Firing Batch</h2>
+        </div>
+        <button id="closeFolioBtn" class="icon-btn" aria-label="Close Folio">✕</button>
+      </div>
+      <div id="folioGrid" class="folio-grid">
+        <!-- Populated dynamically -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Kiln Codex (How to Play) Modal -->
+  <div id="codexModal" class="overlay-backdrop hidden">
+    <div class="modal-card codex-card">
+      <div class="modal-top">
+        <div>
+          <div class="modal-kicker">STUDIO MANUAL</div>
+          <h2>Kiln-Glaze Codex</h2>
+        </div>
+        <button id="closeCodexBtn" class="icon-btn" aria-label="Close Codex">✕</button>
+      </div>
+      <div class="codex-sections">
+        <div class="codex-item">
+          <h4>Refractory Mirror ( /  \ )</h4>
+          <p>Reflects any incoming thermal beam by 90° from either face. Click a placed mirror to toggle between <code>/</code> and <code>\</code>.</p>
+        </div>
+        <div class="codex-item">
+          <h4>Quartz Splitter ( ◇ )</h4>
+          <p>Semi-silvered crystal prism: half the beam passes straight through while the other half reflects 90°.</p>
+        </div>
+        <div class="codex-item">
+          <h4>Collimator Lens ( ↔  ↕ )</h4>
+          <p>Concentrates a beam into a <strong>High-Fire Collimated Beam</strong> (bright white core + chevrons). Beams must enter along its open aperture; perpendicular beams are blocked.</p>
+        </div>
+        <div class="codex-item">
+          <h4>Oxide Mixer ( ▲ ▶ ▼ ◀ )</h4>
+          <p>Crucible chamber that blends all incoming beam colors and fires the combined glaze beam out its glowing arrow spout. Collimation carries through only when all input beams are collimated.</p>
+        </div>
+        <div class="codex-item">
+          <h4>Vitrification &amp; High-Fire</h4>
+          <p>Each ceramic vessel displays its required glaze color and oxide formula dots. Vessels marked with a <strong>Diamond Halo (◆)</strong> require a <strong>Collimated</strong> beam to reach 1320°C vitrification.</p>
+        </div>
+      </div>
+      <div class="codex-footer">
+        <button id="codexDoneBtn" class="primary-btn">Return to Studio</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>

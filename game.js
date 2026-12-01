@@ -1,0 +1,2182 @@
+(() => {
+  "use strict";
+
+  // =========================================================================
+  // 1. CONSTANTS & OXIDE CHEMISTRY
+  // =========================================================================
+  const GRID_COLS = 10;
+  const GRID_ROWS = 7;
+
+  // Directions: 0 = North, 1 = East, 2 = South, 3 = West
+  const DIR = { N: 0, E: 1, S: 2, W: 3 };
+  const DX = [0, 1, 0, -1];
+  const DY = [-1, 0, 1, 0];
+  const DIR_NAMES = ["North", "East", "South", "West"];
+  const ROMAN_NUMERALS = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
+
+  const OXIDES = {
+    1: { id: 1, name: "Ember", hex: "#ff7b24", glow: "rgba(255, 123, 36, 0.55)", bits: [1], temp: "1040°C" },
+    2: { id: 2, name: "Cobalt", hex: "#22c8ff", glow: "rgba(34, 200, 255, 0.55)", bits: [2], temp: "1080°C" },
+    4: { id: 4, name: "Copper", hex: "#f2388f", glow: "rgba(242, 56, 143, 0.55)", bits: [4], temp: "1060°C" },
+    3: { id: 3, name: "Celadon", hex: "#34eb89", glow: "rgba(52, 235, 137, 0.58)", bits: [1, 2], temp: "1180°C" },
+    5: { id: 5, name: "Gilt", hex: "#ffe84a", glow: "rgba(255, 232, 74, 0.58)", bits: [1, 4], temp: "1200°C" },
+    6: { id: 6, name: "Amethyst", hex: "#a855ff", glow: "rgba(168, 85, 255, 0.58)", bits: [2, 4], temp: "1220°C" },
+    7: { id: 7, name: "Porcelain", hex: "#f4f8ff", glow: "rgba(244, 248, 255, 0.65)", bits: [1, 2, 4], temp: "1320°C" }
+  };
+
+  const TOOL_TYPES = [
+    {
+      type: "mirror",
+      name: "Mirror",
+      key: "1",
+      sub: "90° Reflector",
+      maxOrient: 2,
+      desc: "Polished refractory mirror. Toggles between / and \\ to reflect beams 90° from either face."
+    },
+    {
+      type: "splitter",
+      name: "Splitter",
+      key: "2",
+      sub: "50/50 Prism",
+      maxOrient: 2,
+      desc: "Semi-silvered quartz crystal. Transmits half the beam straight and reflects half 90°."
+    },
+    {
+      type: "collimator",
+      name: "Collimator",
+      key: "3",
+      sub: "High-Fire Lens",
+      maxOrient: 2,
+      desc: "Condenser lens (↔ or ↕). Focuses beams entering along its open axis into High-Fire Collimated beams."
+    },
+    {
+      type: "mixer",
+      name: "Mixer",
+      key: "4",
+      sub: "Oxide Crucible",
+      maxOrient: 4,
+      desc: "Combines all incoming beam colors and emits the blended glaze toward its arrow spout."
+    }
+  ];
+
+  const TOOL_MAP = Object.fromEntries(TOOL_TYPES.map((t) => [t.type, t]));
+
+  const VESSEL_NAMES = {
+    moonjar: "Moon Jar",
+    amphora: "Kiln Amphora",
+    teabowl: "Chawan Teabowl",
+    tallvase: "Imperial Vase"
+  };
+
+  /** Reflects a cardinal direction against a / (0) or \ (1) surface. */
+  function reflectDir(dir, orient) {
+    if (orient === 0) {
+      // '/' mirror: N<->E, S<->W
+      return [DIR.E, DIR.N, DIR.W, DIR.S][dir];
+    }
+    // '\' mirror: N<->W, S<->E
+    return [DIR.W, DIR.S, DIR.E, DIR.N][dir];
+  }
+
+  function formatTime(seconds) {
+    const whole = Math.max(0, Math.floor(seconds));
+    const m = Math.floor(whole / 60);
+    const s = whole % 60;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+
+  // =========================================================================
+  // 2. ASSET LOADER
+  // =========================================================================
+  class AssetLoader {
+    constructor() {
+      this.images = {};
+      this.patterns = {};
+    }
+
+    loadAll() {
+      const manifest = {
+        tile: "assets/kiln-tile.svg",
+        crest: "assets/kiln-crest.svg",
+        seal: "assets/glaze-seal.svg"
+      };
+      for (const [key, src] of Object.entries(manifest)) {
+        const img = new Image();
+        img.src = src;
+        this.images[key] = img;
+      }
+    }
+
+    getTilePattern(ctx) {
+      const img = this.images.tile;
+      if (!img || !img.complete || img.naturalWidth === 0) return null;
+      if (!this.patterns.tile) {
+        this.patterns.tile = ctx.createPattern(img, "repeat");
+      }
+      return this.patterns.tile;
+    }
+  }
+
+  // =========================================================================
+  // 3. PROCEDURAL WEB AUDIO ENGINE
+  // =========================================================================
+  class AudioEngine {
+    constructor() {
+      this.ctx = null;
+      this.muted = localStorage.getItem("kgc_muted") === "1";
+    }
+
+    ensureContext() {
+      if (this.muted) return null;
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return null;
+        this.ctx = new AudioCtx();
+      }
+      if (this.ctx.state === "suspended") {
+        this.ctx.resume().catch(() => {});
+      }
+      return this.ctx;
+    }
+
+    toggleMute() {
+      this.muted = !this.muted;
+      localStorage.setItem("kgc_muted", this.muted ? "1" : "0");
+      return this.muted;
+    }
+
+    playTone(freq, duration, type = "sine", gainVal = 0.08, delay = 0) {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(gainVal, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    }
+
+    playPlace() {
+      this.playTone(392, 0.09, "triangle", 0.09);
+      this.playTone(587.33, 0.08, "sine", 0.05, 0.03);
+    }
+
+    playRotate() {
+      this.playTone(523.25, 0.07, "sine", 0.07);
+    }
+
+    playRemove() {
+      this.playTone(240, 0.09, "triangle", 0.07);
+    }
+
+    playVesselLocked() {
+      this.playTone(523.25, 0.35, "sine", 0.08, 0);
+      this.playTone(659.25, 0.4, "sine", 0.07, 0.06);
+      this.playTone(783.99, 0.55, "triangle", 0.07, 0.12);
+    }
+
+    playVictory() {
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((n, idx) => {
+        this.playTone(n, 0.55, "triangle", 0.08, idx * 0.09);
+      });
+    }
+  }
+
+  // =========================================================================
+  // 4. PARTICLE SYSTEM
+  // =========================================================================
+  class ParticleSystem {
+    constructor(maxParticles = 260) {
+      this.particles = [];
+      this.maxParticles = maxParticles;
+    }
+
+    clear() {
+      this.particles.length = 0;
+    }
+
+    spawn(x, y, vx, vy, color, size, life) {
+      if (this.particles.length >= this.maxParticles) {
+        this.particles.shift();
+      }
+      this.particles.push({ x, y, vx, vy, color, size, life, maxLife: life });
+    }
+
+    burst(x, y, color, count = 16, speed = 80) {
+      for (let i = 0; i < count; i++) {
+        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+        const mag = speed * (0.4 + Math.random() * 0.8);
+        this.spawn(
+          x,
+          y,
+          Math.cos(angle) * mag,
+          Math.sin(angle) * mag,
+          color,
+          1.8 + Math.random() * 2.4,
+          0.45 + Math.random() * 0.45
+        );
+      }
+    }
+
+    update(dt) {
+      for (let i = this.particles.length - 1; i >= 0; i--) {
+        const p = this.particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vx *= 0.96;
+        p.vy *= 0.96;
+        p.life -= dt;
+        if (p.life <= 0) {
+          this.particles.splice(i, 1);
+        }
+      }
+    }
+
+    draw(ctx) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (const p of this.particles) {
+        const alpha = Math.max(0, p.life / p.maxLife);
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * (0.5 + 0.5 * alpha), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  // =========================================================================
+  // 5. OPTICAL BEAM SOLVER
+  // =========================================================================
+  class BeamEngine {
+    /**
+     * Propagates all beams across the grid deterministically.
+     * Returns { segments, vesselHits, activeNodes }.
+     */
+    solve(grid, cols, rows) {
+      const segments = [];
+      const vesselHits = new Map(); // "x,y" -> Array<{ color, collimated, dir }>
+      const activeNodes = new Set(); // "x,y" of optics that interacted with a beam
+
+      // Track mixer inputs across fixed-point passes
+      const mixerInputs = new Map(); // "x,y" -> Map<inDir, { color, collimated }>
+      const mixerEmitted = new Map(); // "x,y" -> { color, collimated }
+
+      const traceFromQueue = (queue) => {
+        const visited = new Set();
+
+        while (queue.length > 0) {
+          const ray = queue.shift();
+          let cx = ray.x;
+          let cy = ray.y;
+          let dir = ray.dir;
+          let color = ray.color;
+          let collimated = ray.collimated;
+
+          const stateKey = `${cx},${cy},${dir},${color},${collimated ? 1 : 0}`;
+          if (visited.has(stateKey)) continue;
+          visited.add(stateKey);
+
+          const nx = cx + DX[dir];
+          const ny = cy + DY[dir];
+
+          // Segment reaches border and stops if out of bounds
+          if (nx < 0 || nx >= cols || ny < 0 || ny >= rows) {
+            segments.push({
+              x1: cx + 0.5,
+              y1: cy + 0.5,
+              x2: cx + 0.5 + DX[dir] * 0.5,
+              y2: cy + 0.5 + DY[dir] * 0.5,
+              dir,
+              color,
+              collimated
+            });
+            continue;
+          }
+
+          // Segment travels from center of (cx, cy) to center of (nx, ny)
+          segments.push({
+            x1: cx + 0.5,
+            y1: cy + 0.5,
+            x2: nx + 0.5,
+            y2: ny + 0.5,
+            dir,
+            color,
+            collimated
+          });
+
+          const cell = grid[ny][nx];
+          if (!cell) {
+            queue.push({ x: nx, y: ny, dir, color, collimated });
+            continue;
+          }
+
+          const nodeKey = `${nx},${ny}`;
+
+          if (cell.kind === "brick" || cell.kind === "emitter") {
+            // Solid obstruction stops ray
+            continue;
+          }
+
+          if (cell.kind === "vessel") {
+            if (!vesselHits.has(nodeKey)) vesselHits.set(nodeKey, []);
+            vesselHits.get(nodeKey).push({ color, collimated, dir });
+            continue;
+          }
+
+          if (cell.kind === "mirror") {
+            activeNodes.add(nodeKey);
+            const nextDir = reflectDir(dir, cell.orient);
+            queue.push({ x: nx, y: ny, dir: nextDir, color, collimated });
+            continue;
+          }
+
+          if (cell.kind === "splitter") {
+            activeNodes.add(nodeKey);
+            const reflDir = reflectDir(dir, cell.orient);
+            queue.push({ x: nx, y: ny, dir, color, collimated });
+            queue.push({ x: nx, y: ny, dir: reflDir, color, collimated });
+            continue;
+          }
+
+          if (cell.kind === "collimator") {
+            // orient 0 = horizontal aperture (passes E/W), orient 1 = vertical aperture (passes N/S)
+            const allows =
+              (cell.orient === 0 && (dir === DIR.E || dir === DIR.W)) ||
+              (cell.orient === 1 && (dir === DIR.N || dir === DIR.S));
+            if (allows) {
+              activeNodes.add(nodeKey);
+              queue.push({ x: nx, y: ny, dir, color, collimated: true });
+            }
+            continue;
+          }
+
+          if (cell.kind === "mixer") {
+            // Blocks beams entering directly into the output spout
+            const headOnDir = (cell.orient + 2) % 4;
+            if (dir === headOnDir) {
+              continue;
+            }
+            activeNodes.add(nodeKey);
+            if (!mixerInputs.has(nodeKey)) {
+              mixerInputs.set(nodeKey, new Map());
+            }
+            mixerInputs.get(nodeKey).set(dir, { color, collimated });
+            continue;
+          }
+        }
+      };
+
+      // Pass 0: seed from all emitters
+      const initialQueue = [];
+      for (let y = 0; y < rows; y++) {
+        for (let x = 0; x < cols; x++) {
+          const cell = grid[y][x];
+          if (cell && cell.kind === "emitter") {
+            initialQueue.push({
+              x,
+              y,
+              dir: cell.orient,
+              color: cell.color,
+              collimated: Boolean(cell.collimated)
+            });
+          }
+        }
+      }
+
+      traceFromQueue(initialQueue);
+
+      // Fixed-point propagation for Mixers (supports chained mixers cleanly)
+      for (let pass = 0; pass < 16; pass++) {
+        const mixerQueue = [];
+        for (const [key, inputMap] of mixerInputs.entries()) {
+          if (inputMap.size === 0) continue;
+          let combinedColor = 0;
+          let allCollimated = true;
+          for (const entry of inputMap.values()) {
+            combinedColor |= entry.color;
+            if (!entry.collimated) allCollimated = false;
+          }
+          const prev = mixerEmitted.get(key);
+          if (!prev || prev.color !== combinedColor || prev.collimated !== allCollimated) {
+            mixerEmitted.set(key, { color: combinedColor, collimated: allCollimated });
+            const [mx, my] = key.split(",").map(Number);
+            const mixerCell = grid[my][mx];
+            mixerQueue.push({
+              x: mx,
+              y: my,
+              dir: mixerCell.orient,
+              color: combinedColor,
+              collimated: allCollimated
+            });
+          }
+        }
+        if (mixerQueue.length === 0) break;
+        traceFromQueue(mixerQueue);
+      }
+
+      return { segments, vesselHits, activeNodes, mixerEmitted };
+    }
+  }
+
+  // =========================================================================
+  // 6. HANDCRAFTED LEVELS (8 VERIFIED BATCHES)
+  // =========================================================================
+  const LEVELS = [
+    {
+      id: 1,
+      title: "First Firing",
+      subtitle: "Learn to steer thermal beams with Refractory Mirrors.",
+      par: 2,
+      inventory: { mirror: 3, splitter: 0, collimator: 0, mixer: 0 },
+      emitters: [{ x: 0, y: 3, dir: DIR.E, color: 1 }],
+      vessels: [{ x: 7, y: 1, color: 1, collimated: false, shape: "moonjar" }],
+      bricks: [
+        { x: 4, y: 2 },
+        { x: 4, y: 3 },
+        { x: 4, y: 4 }
+      ],
+      fixedOptics: []
+    },
+    {
+      id: 2,
+      title: "Twin Crucibles",
+      subtitle: "Divide one Cobalt reduction beam with a Quartz Splitter.",
+      par: 2,
+      inventory: { mirror: 2, splitter: 1, collimator: 0, mixer: 0 },
+      emitters: [{ x: 0, y: 3, dir: DIR.E, color: 2 }],
+      vessels: [
+        { x: 5, y: 1, color: 2, collimated: false, shape: "teabowl" },
+        { x: 8, y: 5, color: 2, collimated: false, shape: "amphora" }
+      ],
+      bricks: [
+        { x: 3, y: 1 },
+        { x: 3, y: 2 },
+        { x: 6, y: 2 },
+        { x: 6, y: 4 }
+      ],
+      fixedOptics: []
+    },
+    {
+      id: 3,
+      title: "High-Fire Focus",
+      subtitle: "Concentrate the flame through a Collimator Lens to hit 1320°C.",
+      par: 4,
+      inventory: { mirror: 3, splitter: 0, collimator: 1, mixer: 0 },
+      emitters: [{ x: 1, y: 0, dir: DIR.S, color: 1 }],
+      vessels: [{ x: 8, y: 5, color: 1, collimated: true, shape: "tallvase" }],
+      bricks: [
+        { x: 5, y: 5 },
+        { x: 4, y: 3 },
+        { x: 5, y: 3 },
+        { x: 4, y: 4 },
+        { x: 5, y: 4 }
+      ],
+      fixedOptics: [
+        { x: 1, y: 5, kind: "mirror", orient: 1, locked: true }
+      ]
+    },
+    {
+      id: 4,
+      title: "Celadon Synthesis",
+      subtitle: "Blend Ember and Cobalt inside an Oxide Mixer to forge Jade Celadon.",
+      par: 2,
+      inventory: { mirror: 2, splitter: 0, collimator: 0, mixer: 1 },
+      emitters: [
+        { x: 0, y: 2, dir: DIR.E, color: 1 },
+        { x: 3, y: 0, dir: DIR.S, color: 2 }
+      ],
+      vessels: [{ x: 8, y: 4, color: 3, collimated: false, shape: "moonjar" }],
+      bricks: [
+        { x: 5, y: 2 },
+        { x: 5, y: 3 },
+        { x: 3, y: 5 },
+        { x: 6, y: 5 }
+      ],
+      fixedOptics: []
+    },
+    {
+      id: 5,
+      title: "Copper & Jade",
+      subtitle: "Split a Cobalt stream to fire both raw Cobalt and Collimated Celadon.",
+      par: 3,
+      inventory: { mirror: 2, splitter: 1, collimator: 1, mixer: 1 },
+      emitters: [
+        { x: 0, y: 1, dir: DIR.E, color: 2 },
+        { x: 0, y: 5, dir: DIR.E, color: 1 }
+      ],
+      vessels: [
+        { x: 8, y: 1, color: 2, collimated: false, shape: "teabowl" },
+        { x: 8, y: 5, color: 3, collimated: true, shape: "tallvase" }
+      ],
+      bricks: [
+        { x: 2, y: 3 },
+        { x: 3, y: 3 },
+        { x: 6, y: 3 },
+        { x: 7, y: 3 }
+      ],
+      fixedOptics: []
+    },
+    {
+      id: 6,
+      title: "Gilt & Amethyst",
+      subtitle: "Route Copper in two directions to synthesize both Imperial Gilt and Amethyst.",
+      par: 5,
+      inventory: { mirror: 3, splitter: 1, collimator: 0, mixer: 2 },
+      emitters: [
+        { x: 0, y: 3, dir: DIR.E, color: 1 },
+        { x: 4, y: 0, dir: DIR.S, color: 4 },
+        { x: 9, y: 3, dir: DIR.W, color: 2 }
+      ],
+      vessels: [
+        { x: 2, y: 6, color: 5, collimated: false, shape: "amphora" },
+        { x: 7, y: 6, color: 6, collimated: false, shape: "moonjar" }
+      ],
+      bricks: [
+        { x: 4, y: 5 },
+        { x: 5, y: 5 },
+        { x: 1, y: 1 },
+        { x: 8, y: 1 }
+      ],
+      fixedOptics: []
+    },
+    {
+      id: 7,
+      title: "The Porcelain Crown",
+      subtitle: "Chain two Mixers to unite all three oxides into High-Fire Porcelain.",
+      par: 6,
+      inventory: { mirror: 4, splitter: 0, collimator: 1, mixer: 2 },
+      emitters: [
+        { x: 0, y: 1, dir: DIR.E, color: 1 },
+        { x: 0, y: 3, dir: DIR.E, color: 2 },
+        { x: 0, y: 5, dir: DIR.E, color: 4 }
+      ],
+      vessels: [{ x: 9, y: 3, color: 7, collimated: true, shape: "tallvase" }],
+      bricks: [
+        { x: 3, y: 2 },
+        { x: 3, y: 4 },
+        { x: 5, y: 3 },
+        { x: 7, y: 1 },
+        { x: 7, y: 5 }
+      ],
+      fixedOptics: []
+    },
+    {
+      id: 8,
+      title: "Master of the Kiln",
+      subtitle: "Orchestrate three emitters to vitrify Celadon, Gilt, and Porcelain simultaneously.",
+      par: 10,
+      inventory: { mirror: 2, splitter: 4, collimator: 2, mixer: 4 },
+      emitters: [
+        { x: 0, y: 1, dir: DIR.E, color: 1 },
+        { x: 0, y: 5, dir: DIR.E, color: 2 },
+        { x: 5, y: 0, dir: DIR.S, color: 4 }
+      ],
+      vessels: [
+        { x: 9, y: 1, color: 3, collimated: true, shape: "amphora" },
+        { x: 2, y: 6, color: 5, collimated: false, shape: "teabowl" },
+        { x: 9, y: 5, color: 7, collimated: true, shape: "tallvase" }
+      ],
+      bricks: [
+        { x: 1, y: 3 },
+        { x: 3, y: 2 },
+        { x: 1, y: 2 },
+        { x: 8, y: 2 },
+        { x: 8, y: 4 }
+      ],
+      fixedOptics: []
+    }
+  ];
+
+  // =========================================================================
+  // 7. CANVAS RENDERER
+  // =========================================================================
+  class KilnRenderer {
+    constructor(canvas, assets, particles) {
+      this.canvas = canvas;
+      this.ctx = canvas.getContext("2d");
+      this.assets = assets;
+      this.particles = particles;
+      this.dpr = 1;
+      this.width = 800;
+      this.height = 560;
+      this.cellSize = 70;
+      this.originX = 0;
+      this.originY = 0;
+    }
+
+    resize(containerWidth, containerHeight) {
+      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.width = Math.max(320, Math.floor(containerWidth));
+      this.height = Math.max(260, Math.floor(containerHeight));
+      this.canvas.width = Math.floor(this.width * this.dpr);
+      this.canvas.height = Math.floor(this.height * this.dpr);
+
+      const padX = 28;
+      const padY = 24;
+      const availW = this.width - padX * 2;
+      const availH = this.height - padY * 2;
+      this.cellSize = Math.floor(Math.min(availW / GRID_COLS, availH / GRID_ROWS));
+      const boardW = this.cellSize * GRID_COLS;
+      const boardH = this.cellSize * GRID_ROWS;
+      this.originX = Math.floor((this.width - boardW) / 2);
+      this.originY = Math.floor((this.height - boardH) / 2);
+    }
+
+    screenToCell(clientX, clientY) {
+      const rect = this.canvas.getBoundingClientRect();
+      const px = clientX - rect.left;
+      const py = clientY - rect.top;
+      const gx = Math.floor((px - this.originX) / this.cellSize);
+      const gy = Math.floor((py - this.originY) / this.cellSize);
+      if (gx < 0 || gx >= GRID_COLS || gy < 0 || gy >= GRID_ROWS) return null;
+      return { x: gx, y: gy };
+    }
+
+    cellCenter(gx, gy) {
+      return {
+        x: this.originX + (gx + 0.5) * this.cellSize,
+        y: this.originY + (gy + 0.5) * this.cellSize
+      };
+    }
+
+    render(state) {
+      const ctx = this.ctx;
+      ctx.save();
+      ctx.scale(this.dpr, this.dpr);
+      ctx.clearRect(0, 0, this.width, this.height);
+
+      this.drawChamberBackdrop(ctx, state.time);
+      this.drawGrid(ctx, state);
+      this.drawBeams(ctx, state.beamResult.segments, state.time);
+      this.drawCells(ctx, state);
+      this.drawHoverGhost(ctx, state);
+      this.particles.draw(ctx);
+
+      ctx.restore();
+    }
+
+    drawChamberBackdrop(ctx, time) {
+      // Warm ambient kiln glow behind board
+      const cx = this.width * 0.5;
+      const cy = this.height * 0.5;
+      const boardW = this.cellSize * GRID_COLS;
+      const boardH = this.cellSize * GRID_ROWS;
+
+      const bgGrad = ctx.createRadialGradient(cx, cy, 40, cx, cy, Math.max(boardW, boardH) * 0.78);
+      bgGrad.addColorStop(0, "rgba(255, 118, 42, 0.08)");
+      bgGrad.addColorStop(0.65, "rgba(70, 32, 18, 0.06)");
+      bgGrad.addColorStop(1, "rgba(10, 7, 6, 0.45)");
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, this.width, this.height);
+
+      // Brass chamber frame around grid
+      const framePad = 8;
+      ctx.fillStyle = "#140e0c";
+      ctx.strokeStyle = "#4d3626";
+      ctx.lineWidth = 2;
+      this.roundRect(
+        ctx,
+        this.originX - framePad,
+        this.originY - framePad,
+        boardW + framePad * 2,
+        boardH + framePad * 2,
+        10
+      );
+      ctx.fill();
+      ctx.stroke();
+
+      // Subtle animated hearth shimmer along frame corners
+      const pulse = 0.28 + 0.1 * Math.sin(time * 2.1);
+      ctx.strokeStyle = `rgba(218, 152, 74, ${pulse})`;
+      ctx.lineWidth = 1;
+      this.roundRect(
+        ctx,
+        this.originX - 3,
+        this.originY - 3,
+        boardW + 6,
+        boardH + 6,
+        6
+      );
+      ctx.stroke();
+    }
+
+    drawGrid(ctx, state) {
+      const s = this.cellSize;
+      const pattern = this.assets.getTilePattern(ctx);
+
+      for (let y = 0; y < GRID_ROWS; y++) {
+        for (let x = 0; x < GRID_COLS; x++) {
+          const px = this.originX + x * s;
+          const py = this.originY + y * s;
+
+          if (pattern) {
+            ctx.save();
+            ctx.translate(px, py);
+            const scale = s / 80;
+            ctx.scale(scale, scale);
+            ctx.fillStyle = pattern;
+            ctx.fillRect(0, 0, 80, 80);
+            ctx.restore();
+          } else {
+            ctx.fillStyle = (x + y) % 2 === 0 ? "#1f1714" : "#1b1411";
+            ctx.fillRect(px + 1, py + 1, s - 2, s - 2);
+          }
+
+          // Tile seam
+          ctx.strokeStyle = "rgba(68, 48, 37, 0.55)";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(px + 0.5, py + 0.5, s - 1, s - 1);
+
+          // Highlight hovered or selected cell
+          const isHover = state.hoverCell && state.hoverCell.x === x && state.hoverCell.y === y;
+          const isSelected = state.selectedCell && state.selectedCell.x === x && state.selectedCell.y === y;
+          if (isSelected) {
+            ctx.strokeStyle = "rgba(230, 181, 92, 0.85)";
+            ctx.lineWidth = 2;
+            ctx.strokeRect(px + 2, py + 2, s - 4, s - 4);
+          } else if (isHover) {
+            ctx.fillStyle = "rgba(255, 184, 108, 0.06)";
+            ctx.fillRect(px + 1, py + 1, s - 2, s - 2);
+          }
+        }
+      }
+    }
+
+    drawBeams(ctx, segments, time) {
+      if (!segments || segments.length === 0) return;
+      const s = this.cellSize;
+
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.lineCap = "round";
+
+      for (const seg of segments) {
+        const oxide = OXIDES[seg.color] || OXIDES[1];
+        const x1 = this.originX + seg.x1 * s;
+        const y1 = this.originY + seg.y1 * s;
+        const x2 = this.originX + seg.x2 * s;
+        const y2 = this.originY + seg.y2 * s;
+
+        // Outer thermal halo
+        ctx.strokeStyle = oxide.glow;
+        ctx.lineWidth = seg.collimated ? s * 0.28 : s * 0.22;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        // Primary beam body
+        ctx.strokeStyle = oxide.hex;
+        ctx.lineWidth = seg.collimated ? s * 0.11 : s * 0.085;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        // Incandescent white-hot inner filament
+        ctx.strokeStyle = seg.collimated ? "rgba(255, 255, 255, 0.96)" : "rgba(255, 248, 232, 0.72)";
+        ctx.lineWidth = seg.collimated ? s * 0.048 : s * 0.028;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        // Animated flow motes / chevrons along ray direction
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const len = Math.hypot(dx, dy);
+        if (len > 4) {
+          const ux = dx / len;
+          const uy = dy / len;
+          const phase = (time * (seg.collimated ? 2.4 : 1.5)) % 1;
+          const px = x1 + dx * phase;
+          const py = y1 + dy * phase;
+
+          if (seg.collimated) {
+            // Crisp collimated chevron
+            const perpX = -uy;
+            const perpY = ux;
+            const chev = s * 0.085;
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(px - ux * chev + perpX * chev, py - uy * chev + perpY * chev);
+            ctx.lineTo(px + ux * chev * 0.5, py + uy * chev * 0.5);
+            ctx.lineTo(px - ux * chev - perpX * chev, py - uy * chev - perpY * chev);
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+            ctx.beginPath();
+            ctx.arc(px, py, s * 0.036, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      ctx.restore();
+    }
+
+    drawCells(ctx, state) {
+      const { grid, beamResult, time } = state;
+      for (let y = 0; y < GRID_ROWS; y++) {
+        for (let x = 0; x < GRID_COLS; x++) {
+          const cell = grid[y][x];
+          if (!cell) continue;
+          const isBeingDragged =
+            state.dragState &&
+            state.dragState.active &&
+            state.dragState.fromX === x &&
+            state.dragState.fromY === y;
+          if (isBeingDragged) continue;
+
+          const { x: cx, y: cy } = this.cellCenter(x, y);
+          const key = `${x},${y}`;
+          const isActive = beamResult.activeNodes.has(key);
+
+          switch (cell.kind) {
+            case "brick":
+              this.drawBrick(ctx, cx, cy);
+              break;
+            case "emitter":
+              this.drawEmitter(ctx, cx, cy, cell, time);
+              break;
+            case "mirror":
+              this.drawMirror(ctx, cx, cy, cell, isActive);
+              break;
+            case "splitter":
+              this.drawSplitter(ctx, cx, cy, cell, isActive);
+              break;
+            case "collimator":
+              this.drawCollimator(ctx, cx, cy, cell, isActive, time);
+              break;
+            case "mixer":
+              this.drawMixer(ctx, cx, cy, cell, beamResult.mixerEmitted.get(key));
+              break;
+            case "vessel":
+              this.drawVessel(ctx, cx, cy, cell, time);
+              break;
+          }
+        }
+      }
+    }
+
+    drawBrick(ctx, cx, cy) {
+      const s = this.cellSize;
+      const r = s * 0.4;
+      ctx.save();
+      ctx.translate(cx, cy);
+
+      // Firebrick refractory block
+      const grad = ctx.createLinearGradient(-r, -r, r, r);
+      grad.addColorStop(0, "#4a3228");
+      grad.addColorStop(1, "#2a1b16");
+      ctx.fillStyle = grad;
+      ctx.strokeStyle = "#6e4b3a";
+      ctx.lineWidth = 2;
+      this.roundRect(ctx, -r, -r, r * 2, r * 2, 6);
+      ctx.fill();
+      ctx.stroke();
+
+      // Masonry scoring
+      ctx.strokeStyle = "rgba(18, 11, 9, 0.65)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-r + 4, 0);
+      ctx.lineTo(r - 4, 0);
+      ctx.moveTo(0, -r + 4);
+      ctx.lineTo(0, 0);
+      ctx.moveTo(-r * 0.35, 0);
+      ctx.lineTo(-r * 0.35, r - 4);
+      ctx.moveTo(r * 0.4, 0);
+      ctx.lineTo(r * 0.4, r - 4);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    drawEmitter(ctx, cx, cy, cell, time) {
+      const s = this.cellSize;
+      const oxide = OXIDES[cell.color] || OXIDES[1];
+      const angle = (cell.orient - 1) * (Math.PI / 2); // orient 1 (E) = 0 rad
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(angle);
+
+      // Cast iron mount
+      const rad = s * 0.34;
+      ctx.fillStyle = "#2b201c";
+      ctx.strokeStyle = "#9e7740";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Brass nozzle barrel pointing East in local coords
+      ctx.fillStyle = "#4d3927";
+      ctx.strokeStyle = "#c99a56";
+      ctx.lineWidth = 1.6;
+      this.roundRect(ctx, 2, -s * 0.14, s * 0.38, s * 0.28, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      // Pulsing furnace core
+      const pulse = 0.8 + 0.2 * Math.sin(time * 4.5);
+      ctx.fillStyle = oxide.hex;
+      ctx.shadowColor = oxide.hex;
+      ctx.shadowBlur = 14 * pulse;
+      ctx.beginPath();
+      ctx.arc(0, 0, s * 0.17, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#ffffff";
+      ctx.shadowBlur = 0;
+      ctx.beginPath();
+      ctx.arc(0, 0, s * 0.075, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    drawOpticBase(ctx, s, cell, isActive) {
+      const r = s * 0.37;
+      ctx.fillStyle = cell.locked ? "#1b1412" : "#221915";
+      ctx.strokeStyle = isActive
+        ? "rgba(255, 206, 120, 0.85)"
+        : cell.locked
+          ? "#5c4a3e"
+          : "#8a6739";
+      ctx.lineWidth = isActive ? 2 : 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Rivets if locked
+      if (cell.locked) {
+        ctx.fillStyle = "#7a6658";
+        for (let i = 0; i < 4; i++) {
+          const a = (Math.PI / 4) + (i * Math.PI) / 2;
+          ctx.beginPath();
+          ctx.arc(Math.cos(a) * r * 0.78, Math.sin(a) * r * 0.78, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    drawMirror(ctx, cx, cy, cell, isActive, ghostAlpha = 1) {
+      const s = this.cellSize;
+      ctx.save();
+      ctx.globalAlpha = ghostAlpha;
+      ctx.translate(cx, cy);
+      this.drawOpticBase(ctx, s, cell, isActive);
+
+      const angle = cell.orient === 0 ? -Math.PI / 4 : Math.PI / 4;
+      ctx.rotate(angle);
+
+      const len = s * 0.34;
+      // Brass backing bar
+      ctx.strokeStyle = "#b88746";
+      ctx.lineWidth = 7;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(-len, 2);
+      ctx.lineTo(len, 2);
+      ctx.stroke();
+
+      // Silvered mirror face
+      ctx.strokeStyle = isActive ? "#ffffff" : "#cdeeff";
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(-len, -1);
+      ctx.lineTo(len, -1);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    drawSplitter(ctx, cx, cy, cell, isActive, ghostAlpha = 1) {
+      const s = this.cellSize;
+      ctx.save();
+      ctx.globalAlpha = ghostAlpha;
+      ctx.translate(cx, cy);
+      this.drawOpticBase(ctx, s, cell, isActive);
+
+      // Crystal diamond body
+      const d = s * 0.25;
+      ctx.fillStyle = "rgba(130, 225, 255, 0.18)";
+      ctx.strokeStyle = "#7fe1ff";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, -d);
+      ctx.lineTo(d, 0);
+      ctx.lineTo(0, d);
+      ctx.lineTo(-d, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Semi-silvered split plane (/ or \)
+      const angle = cell.orient === 0 ? -Math.PI / 4 : Math.PI / 4;
+      ctx.rotate(angle);
+      ctx.strokeStyle = isActive ? "#ffffff" : "#9cf0ff";
+      ctx.lineWidth = 3;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.29, 0);
+      ctx.lineTo(s * 0.29, 0);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.restore();
+    }
+
+    drawCollimator(ctx, cx, cy, cell, isActive, time, ghostAlpha = 1) {
+      const s = this.cellSize;
+      ctx.save();
+      ctx.globalAlpha = ghostAlpha;
+      ctx.translate(cx, cy);
+      this.drawOpticBase(ctx, s, cell, isActive);
+
+      // orient 0 = horizontal pass-through (E/W), orient 1 = vertical pass-through (N/S)
+      if (cell.orient === 1) {
+        ctx.rotate(Math.PI / 2);
+      }
+
+      // Top & bottom brass condenser jaws blocking perpendicular beams
+      const jawW = s * 0.42;
+      const jawH = s * 0.1;
+      ctx.fillStyle = "#b58545";
+      ctx.strokeStyle = "#f0c987";
+      ctx.lineWidth = 1.2;
+      this.roundRect(ctx, -jawW / 2, -s * 0.28, jawW, jawH, 3);
+      ctx.fill();
+      ctx.stroke();
+      this.roundRect(ctx, -jawW / 2, s * 0.18, jawW, jawH, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      // Twin biconvex quartz lenses along aperture
+      const glow = isActive ? 0.55 + 0.25 * Math.sin(time * 5) : 0.25;
+      ctx.fillStyle = `rgba(255, 240, 185, ${glow})`;
+      ctx.strokeStyle = "#ffe6a3";
+      ctx.lineWidth = 1.5;
+
+      for (const lx of [-s * 0.11, s * 0.11]) {
+        ctx.beginPath();
+        ctx.ellipse(lx, 0, s * 0.055, s * 0.18, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Aperture chevrons indicating flow axis
+      ctx.strokeStyle = isActive ? "#ffffff" : "rgba(255, 224, 150, 0.7)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-s * 0.24, -4);
+      ctx.lineTo(-s * 0.29, 0);
+      ctx.lineTo(-s * 0.24, 4);
+      ctx.moveTo(s * 0.24, -4);
+      ctx.lineTo(s * 0.29, 0);
+      ctx.lineTo(s * 0.24, 4);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    drawMixer(ctx, cx, cy, cell, emitted, ghostAlpha = 1) {
+      const s = this.cellSize;
+      ctx.save();
+      ctx.globalAlpha = ghostAlpha;
+      ctx.translate(cx, cy);
+
+      const angle = (cell.orient - 1) * (Math.PI / 2);
+      ctx.rotate(angle);
+
+      // Hexagonal crucible body
+      const r = s * 0.34;
+      ctx.fillStyle = "#261b17";
+      ctx.strokeStyle = "#c89752";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3;
+        const px = Math.cos(a) * r;
+        const py = Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Output nozzle arrow pointing East (local +X)
+      const spoutCol = emitted && OXIDES[emitted.color] ? OXIDES[emitted.color].hex : "#e6b55c";
+      ctx.fillStyle = spoutCol;
+      ctx.beginPath();
+      ctx.moveTo(r + s * 0.07, 0);
+      ctx.lineTo(r - s * 0.11, -s * 0.11);
+      ctx.lineTo(r - s * 0.11, s * 0.11);
+      ctx.closePath();
+      ctx.fill();
+
+      // Inner mixing well
+      ctx.fillStyle = emitted && OXIDES[emitted.color] ? OXIDES[emitted.color].hex : "#140e0c";
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.35)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, 0, s * 0.14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    drawVessel(ctx, cx, cy, cell, time) {
+      const s = this.cellSize;
+      const targetOxide = OXIDES[cell.targetColor] || OXIDES[1];
+      const vit = Math.max(0, Math.min(1, cell.vitrification));
+
+      ctx.save();
+      ctx.translate(cx, cy);
+
+      // Plinth ring beneath pot
+      const ringR = s * 0.41;
+      ctx.strokeStyle = cell.vitrified
+        ? targetOxide.hex
+        : cell.feedback === "firing"
+          ? targetOxide.hex
+          : "rgba(180, 145, 110, 0.32)";
+      ctx.lineWidth = cell.vitrified ? 2.5 : 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Vitrification circular gauge arc
+      if (vit > 0) {
+        ctx.strokeStyle = targetOxide.hex;
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, ringR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * vit);
+        ctx.stroke();
+      }
+
+      // Collimation diamond badge at top of plinth if High-Fire required
+      if (cell.requiresCollimated) {
+        const dy = -s * 0.42;
+        ctx.fillStyle = cell.vitrified || cell.feedback === "firing" ? "#fff5d1" : "#3a291f";
+        ctx.strokeStyle = targetOxide.hex;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(0, dy - 6);
+        ctx.lineTo(6, dy);
+        ctx.lineTo(0, dy + 6);
+        ctx.lineTo(-6, dy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Define ceramic vessel silhouette path
+      ctx.save();
+      this.traceVesselPath(ctx, cell.shape, s);
+
+      // Unfired bisque clay fill
+      ctx.fillStyle = "#5c4a40";
+      ctx.fill();
+
+      // Clip to silhouette to draw rising molten glaze fill
+      ctx.save();
+      ctx.clip();
+
+      if (vit > 0) {
+        const topY = -s * 0.34;
+        const botY = s * 0.34;
+        const fillY = botY - (botY - topY) * vit;
+
+        const glazeGrad = ctx.createLinearGradient(0, fillY, 0, botY);
+        glazeGrad.addColorStop(0, "#ffffff");
+        glazeGrad.addColorStop(0.14, targetOxide.hex);
+        glazeGrad.addColorStop(1, this.shadeHex(targetOxide.hex, -0.35));
+
+        ctx.fillStyle = glazeGrad;
+        ctx.fillRect(-s * 0.4, fillY, s * 0.8, botY - fillY + 4);
+
+        // Specular ceramic sheen when vitrified
+        if (cell.vitrified) {
+          ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
+          ctx.fillRect(-s * 0.16, topY, s * 0.08, s * 0.68);
+        }
+      }
+      ctx.restore();
+
+      // Vessel outline
+      ctx.strokeStyle = cell.vitrified ? "#ffffff" : targetOxide.hex;
+      ctx.lineWidth = cell.vitrified ? 2 : 1.6;
+      ctx.stroke();
+      ctx.restore();
+
+      // Target glaze formula dots at bottom of plinth
+      const bits = targetOxide.bits;
+      const spacing = 9;
+      const startX = -((bits.length - 1) * spacing) / 2;
+      bits.forEach((bit, idx) => {
+        ctx.fillStyle = OXIDES[bit].hex;
+        ctx.strokeStyle = "#120c0a";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(startX + idx * spacing, s * 0.39, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      });
+
+      // Floating status tag if struck by wrong or uncollimated beam
+      if (!cell.vitrified && (cell.feedback === "needsCollimated" || cell.feedback === "wrongColor")) {
+        const label = cell.feedback === "needsCollimated" ? "NEED LENS" : "WRONG GLAZE";
+        const bob = Math.sin(time * 6) * 2;
+        ctx.font = "bold 9.5px Consolas, monospace";
+        const tw = ctx.measureText(label).width + 10;
+        ctx.fillStyle = "rgba(25, 14, 12, 0.92)";
+        ctx.strokeStyle = "#ff8552";
+        ctx.lineWidth = 1;
+        this.roundRect(ctx, -tw / 2, -s * 0.48 + bob, tw, 15, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#ffd1b3";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(label, 0, -s * 0.48 + 7.5 + bob);
+      }
+
+      ctx.restore();
+    }
+
+    traceVesselPath(ctx, shape, s) {
+      ctx.beginPath();
+      if (shape === "moonjar") {
+        // Broad spherical moon jar with narrow foot & rim
+        ctx.moveTo(-s * 0.12, -s * 0.3);
+        ctx.lineTo(s * 0.12, -s * 0.3);
+        ctx.lineTo(s * 0.1, -s * 0.24);
+        ctx.bezierCurveTo(s * 0.31, -s * 0.2, s * 0.32, s * 0.18, s * 0.12, s * 0.28);
+        ctx.lineTo(s * 0.14, s * 0.32);
+        ctx.lineTo(-s * 0.14, s * 0.32);
+        ctx.lineTo(-s * 0.12, s * 0.28);
+        ctx.bezierCurveTo(-s * 0.32, s * 0.18, -s * 0.31, -s * 0.2, -s * 0.1, -s * 0.24);
+        ctx.closePath();
+      } else if (shape === "teabowl") {
+        // Wide chawan tea bowl
+        ctx.moveTo(-s * 0.27, -s * 0.12);
+        ctx.lineTo(s * 0.27, -s * 0.12);
+        ctx.bezierCurveTo(s * 0.26, s * 0.14, s * 0.16, s * 0.22, s * 0.11, s * 0.26);
+        ctx.lineTo(s * 0.12, s * 0.31);
+        ctx.lineTo(-s * 0.12, s * 0.31);
+        ctx.lineTo(-s * 0.11, s * 0.26);
+        ctx.bezierCurveTo(-s * 0.16, s * 0.22, -s * 0.26, s * 0.14, -s * 0.27, -s * 0.12);
+        ctx.closePath();
+      } else if (shape === "amphora") {
+        // Tapered neck & shoulders
+        ctx.moveTo(-s * 0.11, -s * 0.31);
+        ctx.lineTo(s * 0.11, -s * 0.31);
+        ctx.lineTo(s * 0.08, -s * 0.18);
+        ctx.bezierCurveTo(s * 0.26, -s * 0.1, s * 0.22, s * 0.16, s * 0.1, s * 0.3);
+        ctx.lineTo(-s * 0.1, s * 0.3);
+        ctx.bezierCurveTo(-s * 0.22, s * 0.16, -s * 0.26, -s * 0.1, -s * 0.08, -s * 0.18);
+        ctx.closePath();
+      } else {
+        // Tall Imperial Vase
+        ctx.moveTo(-s * 0.1, -s * 0.33);
+        ctx.lineTo(s * 0.1, -s * 0.33);
+        ctx.lineTo(s * 0.07, -s * 0.16);
+        ctx.bezierCurveTo(s * 0.23, -s * 0.05, s * 0.2, s * 0.2, s * 0.13, s * 0.31);
+        ctx.lineTo(-s * 0.13, s * 0.31);
+        ctx.bezierCurveTo(-s * 0.2, s * 0.2, -s * 0.23, -s * 0.05, -s * 0.07, -s * 0.16);
+        ctx.closePath();
+      }
+    }
+
+    drawHoverGhost(ctx, state) {
+      // Draw dragged item under cursor, or placement ghost on empty tile
+      if (state.dragState && state.dragState.active) {
+        const drag = state.dragState;
+        const fakeCell = { kind: drag.kind, orient: drag.orient, locked: false };
+        this.drawOpticGhost(ctx, drag.pointerX, drag.pointerY, fakeCell, 0.85);
+        return;
+      }
+
+      if (!state.hoverCell || state.removeMode || !state.selectedTool) return;
+      const { x, y } = state.hoverCell;
+      if (state.grid[y][x] !== null) return;
+      if ((state.inventory[state.selectedTool] || 0) <= 0) return;
+
+      const { x: cx, y: cy } = this.cellCenter(x, y);
+      const fakeCell = {
+        kind: state.selectedTool,
+        orient: state.toolOrientation[state.selectedTool] || 0,
+        locked: false
+      };
+      this.drawOpticGhost(ctx, cx, cy, fakeCell, 0.42);
+    }
+
+    drawOpticGhost(ctx, cx, cy, cell, alpha) {
+      if (cell.kind === "mirror") this.drawMirror(ctx, cx, cy, cell, false, alpha);
+      else if (cell.kind === "splitter") this.drawSplitter(ctx, cx, cy, cell, false, alpha);
+      else if (cell.kind === "collimator") this.drawCollimator(ctx, cx, cy, cell, false, 0, alpha);
+      else if (cell.kind === "mixer") this.drawMixer(ctx, cx, cy, cell, null, alpha);
+    }
+
+    roundRect(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    }
+
+    shadeHex(hex, percent) {
+      const num = parseInt(hex.slice(1), 16);
+      const r = Math.max(0, Math.min(255, Math.round(((num >> 16) & 0xff) * (1 + percent))));
+      const g = Math.max(0, Math.min(255, Math.round(((num >> 8) & 0xff) * (1 + percent))));
+      const b = Math.max(0, Math.min(255, Math.round((num & 0xff) * (1 + percent))));
+      return `rgb(${r}, ${g}, ${b})`;
+    }
+  }
+
+  // =========================================================================
+  // 8. MAIN GAME CONTROLLER
+  // =========================================================================
+  class KilnGame {
+    constructor() {
+      this.assets = new AssetLoader();
+      this.assets.loadAll();
+
+      this.audio = new AudioEngine();
+      this.particles = new ParticleSystem();
+      this.beamEngine = new BeamEngine();
+
+      this.canvas = document.getElementById("kilnCanvas");
+      this.canvasFrame = document.getElementById("canvasFrame");
+      this.renderer = new KilnRenderer(this.canvas, this.assets, this.particles);
+
+      this.levelIndex = 0;
+      this.grid = [];
+      this.vessels = [];
+      this.inventory = {};
+      this.initialInventory = {};
+      this.selectedTool = "mirror";
+      this.toolOrientation = { mirror: 0, splitter: 0, collimator: 0, mixer: DIR.E };
+      this.removeMode = false;
+      this.hoverCell = null;
+      this.selectedCell = null;
+      this.dragState = null;
+      this.undoStack = [];
+
+      this.beamResult = { segments: [], vesselHits: new Map(), activeNodes: new Set(), mixerEmitted: new Map() };
+      this.time = 0;
+      this.batchElapsed = 0;
+      this.batchWon = false;
+      this.progress = this.loadProgress();
+
+      this.dom = this.cacheDom();
+      this.bindEvents();
+      this.setupResizeObserver();
+      this.loadLevel(0);
+      this.updateMuteUI();
+
+      this.lastFrameTime = performance.now();
+      requestAnimationFrame((t) => this.loop(t));
+    }
+
+    cacheDom() {
+      return {
+        levelBadge: document.getElementById("levelBadge"),
+        levelTitle: document.getElementById("levelTitle"),
+        opticsUsedVal: document.getElementById("opticsUsedVal"),
+        opticsParVal: document.getElementById("opticsParVal"),
+        prevLevelBtn: document.getElementById("prevLevelBtn"),
+        nextLevelBtn: document.getElementById("nextLevelBtn"),
+        folioBtn: document.getElementById("folioBtn"),
+        undoBtn: document.getElementById("undoBtn"),
+        clearBtn: document.getElementById("clearBtn"),
+        resetBtn: document.getElementById("resetBtn"),
+        codexBtn: document.getElementById("codexBtn"),
+        muteBtn: document.getElementById("muteBtn"),
+        toolButtons: document.getElementById("toolButtons"),
+        rotateToolBtn: document.getElementById("rotateToolBtn"),
+        eraseToolBtn: document.getElementById("eraseToolBtn"),
+        vesselList: document.getElementById("vesselList"),
+        batchProgressPill: document.getElementById("batchProgressPill"),
+        inspectorCoord: document.getElementById("inspectorCoord"),
+        inspectorBody: document.getElementById("inspectorBody"),
+        introOverlay: document.getElementById("introOverlay"),
+        startGameBtn: document.getElementById("startGameBtn"),
+        introCodexBtn: document.getElementById("introCodexBtn"),
+        victoryOverlay: document.getElementById("victoryOverlay"),
+        victoryTitle: document.getElementById("victoryTitle"),
+        victoryStars: document.getElementById("victoryStars"),
+        victoryOptics: document.getElementById("victoryOptics"),
+        victoryTime: document.getElementById("victoryTime"),
+        victoryNote: document.getElementById("victoryNote"),
+        replayBatchBtn: document.getElementById("replayBatchBtn"),
+        nextBatchBtn: document.getElementById("nextBatchBtn"),
+        folioModal: document.getElementById("folioModal"),
+        folioGrid: document.getElementById("folioGrid"),
+        closeFolioBtn: document.getElementById("closeFolioBtn"),
+        codexModal: document.getElementById("codexModal"),
+        closeCodexBtn: document.getElementById("closeCodexBtn"),
+        codexDoneBtn: document.getElementById("codexDoneBtn")
+      };
+    }
+
+    loadProgress() {
+      try {
+        return JSON.parse(localStorage.getItem("kgc_progress") || "{}");
+      } catch {
+        return {};
+      }
+    }
+
+    saveProgress(levelId, stars) {
+      const prev = this.progress[levelId] || 0;
+      if (stars > prev) {
+        this.progress[levelId] = stars;
+        localStorage.setItem("kgc_progress", JSON.stringify(this.progress));
+      }
+    }
+
+    setupResizeObserver() {
+      const resize = () => {
+        const rect = this.canvasFrame.getBoundingClientRect();
+        this.renderer.resize(rect.width, rect.height);
+      };
+      if (typeof ResizeObserver !== "undefined") {
+        new ResizeObserver(resize).observe(this.canvasFrame);
+      } else {
+        window.addEventListener("resize", resize);
+      }
+      resize();
+    }
+
+    loadLevel(index) {
+      this.levelIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
+      const lvl = LEVELS[this.levelIndex];
+
+      this.grid = Array.from({ length: GRID_ROWS }, () => Array(GRID_COLS).fill(null));
+      this.vessels = [];
+      this.inventory = { ...lvl.inventory };
+      this.initialInventory = { ...lvl.inventory };
+      this.undoStack = [];
+      this.particles.clear();
+      this.batchElapsed = 0;
+      this.batchWon = false;
+      this.selectedCell = null;
+      this.removeMode = false;
+
+      for (const b of lvl.bricks) {
+        this.grid[b.y][b.x] = { kind: "brick", locked: true };
+      }
+      for (const e of lvl.emitters) {
+        this.grid[e.y][e.x] = {
+          kind: "emitter",
+          orient: e.dir,
+          color: e.color,
+          collimated: Boolean(e.collimated),
+          locked: true
+        };
+      }
+      for (const f of lvl.fixedOptics) {
+        this.grid[f.y][f.x] = {
+          kind: f.kind,
+          orient: f.orient,
+          locked: Boolean(f.locked)
+        };
+      }
+      for (const v of lvl.vessels) {
+        const vesselObj = {
+          kind: "vessel",
+          x: v.x,
+          y: v.y,
+          targetColor: v.color,
+          requiresCollimated: Boolean(v.collimated),
+          shape: v.shape || "moonjar",
+          vitrification: 0,
+          vitrified: false,
+          feedback: "idle",
+          locked: true
+        };
+        this.grid[v.y][v.x] = vesselObj;
+        this.vessels.push(vesselObj);
+      }
+
+      // Auto-select first available tool in inventory
+      const firstAvail = TOOL_TYPES.find((t) => (this.inventory[t.type] || 0) > 0);
+      this.selectedTool = firstAvail ? firstAvail.type : "mirror";
+
+      this.dom.victoryOverlay.classList.add("hidden");
+      this.recomputeBeams();
+      this.renderToolDock();
+      this.updateHeaderUI();
+      this.updateVesselTelemetry();
+      this.updateInspector();
+    }
+
+    recomputeBeams() {
+      this.beamResult = this.beamEngine.solve(this.grid, GRID_COLS, GRID_ROWS);
+      this.updateOpticsCountUI();
+      this.updateInspector();
+    }
+
+    getOpticsUsedCount() {
+      let used = 0;
+      for (const t of TOOL_TYPES) {
+        used += (this.initialInventory[t.type] || 0) - (this.inventory[t.type] || 0);
+      }
+      return used;
+    }
+
+    pushUndoSnapshot() {
+      const placed = [];
+      for (let y = 0; y < GRID_ROWS; y++) {
+        for (let x = 0; x < GRID_COLS; x++) {
+          const c = this.grid[y][x];
+          if (c && !c.locked && TOOL_MAP[c.kind]) {
+            placed.push({ x, y, kind: c.kind, orient: c.orient });
+          }
+        }
+      }
+      this.undoStack.push({ placed, inventory: { ...this.inventory } });
+      if (this.undoStack.length > 40) this.undoStack.shift();
+      this.dom.undoBtn.disabled = false;
+    }
+
+    undo() {
+      if (this.undoStack.length === 0 || this.batchWon) return;
+      const snap = this.undoStack.pop();
+      for (let y = 0; y < GRID_ROWS; y++) {
+        for (let x = 0; x < GRID_COLS; x++) {
+          const c = this.grid[y][x];
+          if (c && !c.locked && TOOL_MAP[c.kind]) {
+            this.grid[y][x] = null;
+          }
+        }
+      }
+      for (const item of snap.placed) {
+        this.grid[item.y][item.x] = { kind: item.kind, orient: item.orient, locked: false };
+      }
+      this.inventory = { ...snap.inventory };
+      this.audio.playRemove();
+      this.recomputeBeams();
+      this.renderToolDock();
+      this.dom.undoBtn.disabled = this.undoStack.length === 0;
+    }
+
+    clearPlacedOptics() {
+      if (this.batchWon) return;
+      let changed = false;
+      this.pushUndoSnapshot();
+      for (let y = 0; y < GRID_ROWS; y++) {
+        for (let x = 0; x < GRID_COLS; x++) {
+          const c = this.grid[y][x];
+          if (c && !c.locked && TOOL_MAP[c.kind]) {
+            this.inventory[c.kind] = (this.inventory[c.kind] || 0) + 1;
+            this.grid[y][x] = null;
+            changed = true;
+          }
+        }
+      }
+      if (!changed) {
+        this.undoStack.pop();
+        return;
+      }
+      this.audio.playRemove();
+      this.recomputeBeams();
+      this.renderToolDock();
+      this.dom.undoBtn.disabled = this.undoStack.length === 0;
+    }
+
+    rotateCell(x, y) {
+      const cell = this.grid[y][x];
+      if (!cell || cell.locked || !TOOL_MAP[cell.kind]) return false;
+      this.pushUndoSnapshot();
+      const maxO = TOOL_MAP[cell.kind].maxOrient;
+      cell.orient = (cell.orient + 1) % maxO;
+      this.toolOrientation[cell.kind] = cell.orient;
+      this.audio.playRotate();
+      this.recomputeBeams();
+      return true;
+    }
+
+    removeCell(x, y) {
+      const cell = this.grid[y][x];
+      if (!cell || cell.locked || !TOOL_MAP[cell.kind]) return false;
+      this.pushUndoSnapshot();
+      this.inventory[cell.kind] = (this.inventory[cell.kind] || 0) + 1;
+      this.grid[y][x] = null;
+      this.audio.playRemove();
+      this.recomputeBeams();
+      this.renderToolDock();
+      this.dom.undoBtn.disabled = this.undoStack.length === 0;
+      return true;
+    }
+
+    placeTool(x, y, kind, orient) {
+      if (this.grid[y][x] !== null) return false;
+      if ((this.inventory[kind] || 0) <= 0) return false;
+      this.pushUndoSnapshot();
+      this.inventory[kind] -= 1;
+      this.grid[y][x] = { kind, orient, locked: false };
+      this.selectedCell = { x, y };
+      this.audio.playPlace();
+      const center = this.renderer.cellCenter(x, y);
+      this.particles.burst(center.x, center.y, "#f0c987", 8, 45);
+      this.recomputeBeams();
+      this.renderToolDock();
+      this.dom.undoBtn.disabled = this.undoStack.length === 0;
+      return true;
+    }
+
+    // =========================================================================
+    // 9. INPUT HANDLING (MOUSE, TOUCH, DRAG, KEYBOARD)
+    // =========================================================================
+    bindEvents() {
+      this.canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+      this.canvas.addEventListener("pointerdown", (e) => {
+        if (this.batchWon) return;
+        const cellPos = this.renderer.screenToCell(e.clientX, e.clientY);
+        if (!cellPos) return;
+
+        // Right click immediately removes player-placed optic
+        if (e.button === 2) {
+          this.removeCell(cellPos.x, cellPos.y);
+          return;
+        }
+
+        const existing = this.grid[cellPos.y][cellPos.x];
+        this.selectedCell = { ...cellPos };
+
+        if (existing && !existing.locked && TOOL_MAP[existing.kind]) {
+          if (this.removeMode) {
+            this.removeCell(cellPos.x, cellPos.y);
+            return;
+          }
+          // Begin potential drag (or click-to-rotate on pointerup)
+          const rect = this.canvas.getBoundingClientRect();
+          this.dragState = {
+            active: false,
+            fromX: cellPos.x,
+            fromY: cellPos.y,
+            startX: e.clientX,
+            startY: e.clientY,
+            pointerX: e.clientX - rect.left,
+            pointerY: e.clientY - rect.top,
+            kind: existing.kind,
+            orient: existing.orient
+          };
+          this.canvas.setPointerCapture(e.pointerId);
+        } else if (!existing && !this.removeMode && this.selectedTool) {
+          this.placeTool(
+            cellPos.x,
+            cellPos.y,
+            this.selectedTool,
+            this.toolOrientation[this.selectedTool] || 0
+          );
+        } else {
+          this.updateInspector();
+        }
+      });
+
+      this.canvas.addEventListener("pointermove", (e) => {
+        const rect = this.canvas.getBoundingClientRect();
+        this.hoverCell = this.renderer.screenToCell(e.clientX, e.clientY);
+
+        if (this.dragState) {
+          const dist = Math.hypot(e.clientX - this.dragState.startX, e.clientY - this.dragState.startY);
+          if (dist > 8) {
+            this.dragState.active = true;
+          }
+          this.dragState.pointerX = e.clientX - rect.left;
+          this.dragState.pointerY = e.clientY - rect.top;
+        }
+        this.updateInspector();
+      });
+
+      this.canvas.addEventListener("pointerup", (e) => {
+        if (!this.dragState) return;
+        const drag = this.dragState;
+        this.dragState = null;
+
+        if (!drag.active) {
+          // Was a clean click -> rotate optic
+          this.rotateCell(drag.fromX, drag.fromY);
+          return;
+        }
+
+        const dropPos = this.renderer.screenToCell(e.clientX, e.clientY);
+        if (dropPos && this.grid[dropPos.y][dropPos.x] === null) {
+          this.pushUndoSnapshot();
+          this.grid[drag.fromY][drag.fromX] = null;
+          this.grid[dropPos.y][dropPos.x] = {
+            kind: drag.kind,
+            orient: drag.orient,
+            locked: false
+          };
+          this.selectedCell = { ...dropPos };
+          this.audio.playPlace();
+          this.recomputeBeams();
+        }
+      });
+
+      this.canvas.addEventListener("pointerleave", () => {
+        this.hoverCell = null;
+        this.updateInspector();
+      });
+
+      // Keyboard shortcuts
+      window.addEventListener("keydown", (e) => {
+        if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
+        const k = e.key.toLowerCase();
+
+        if (k === "1" || k === "2" || k === "3" || k === "4") {
+          const idx = Number(k) - 1;
+          if (TOOL_TYPES[idx]) {
+            this.selectTool(TOOL_TYPES[idx].type);
+          }
+        } else if (k === "r") {
+          this.handleRotateShortcut();
+        } else if (k === "x" || k === "backspace" || k === "delete") {
+          this.toggleRemoveMode();
+        } else if (k === "z") {
+          this.undo();
+        } else if (k === "m") {
+          this.audio.toggleMute();
+          this.updateMuteUI();
+        } else if (k === "escape") {
+          this.dom.folioModal.classList.add("hidden");
+          this.dom.codexModal.classList.add("hidden");
+          this.removeMode = false;
+          this.renderToolDock();
+        }
+      });
+
+      // Header & Modal Buttons
+      this.dom.prevLevelBtn.addEventListener("click", () => this.loadLevel(this.levelIndex - 1));
+      this.dom.nextLevelBtn.addEventListener("click", () => this.loadLevel(this.levelIndex + 1));
+      this.dom.undoBtn.addEventListener("click", () => this.undo());
+      this.dom.clearBtn.addEventListener("click", () => this.clearPlacedOptics());
+      this.dom.resetBtn.addEventListener("click", () => this.loadLevel(this.levelIndex));
+
+      this.dom.muteBtn.addEventListener("click", () => {
+        this.audio.toggleMute();
+        this.updateMuteUI();
+      });
+
+      this.dom.rotateToolBtn.addEventListener("click", () => this.handleRotateShortcut());
+      this.dom.eraseToolBtn.addEventListener("click", () => this.toggleRemoveMode());
+
+      this.dom.startGameBtn.addEventListener("click", () => {
+        this.dom.introOverlay.classList.add("hidden");
+        this.audio.ensureContext();
+      });
+      this.dom.introCodexBtn.addEventListener("click", () => {
+        this.dom.codexModal.classList.remove("hidden");
+      });
+
+      this.dom.folioBtn.addEventListener("click", () => this.openFolioModal());
+      this.dom.closeFolioBtn.addEventListener("click", () => this.dom.folioModal.classList.add("hidden"));
+
+      this.dom.codexBtn.addEventListener("click", () => this.dom.codexModal.classList.remove("hidden"));
+      this.dom.closeCodexBtn.addEventListener("click", () => this.dom.codexModal.classList.add("hidden"));
+      this.dom.codexDoneBtn.addEventListener("click", () => this.dom.codexModal.classList.add("hidden"));
+
+      this.dom.replayBatchBtn.addEventListener("click", () => this.loadLevel(this.levelIndex));
+      this.dom.nextBatchBtn.addEventListener("click", () => {
+        if (this.levelIndex < LEVELS.length - 1) {
+          this.loadLevel(this.levelIndex + 1);
+        } else {
+          this.openFolioModal();
+        }
+      });
+    }
+
+    handleRotateShortcut() {
+      const target = this.hoverCell || this.selectedCell;
+      if (target && this.rotateCell(target.x, target.y)) {
+        return;
+      }
+      // Otherwise rotate placement preview orientation
+      if (this.selectedTool && TOOL_MAP[this.selectedTool]) {
+        const maxO = TOOL_MAP[this.selectedTool].maxOrient;
+        this.toolOrientation[this.selectedTool] = ((this.toolOrientation[this.selectedTool] || 0) + 1) % maxO;
+        this.audio.playRotate();
+      }
+    }
+
+    selectTool(type) {
+      this.removeMode = false;
+      this.selectedTool = type;
+      this.renderToolDock();
+    }
+
+    toggleRemoveMode() {
+      this.removeMode = !this.removeMode;
+      this.renderToolDock();
+    }
+
+    // =========================================================================
+    // 10. SIMULATION LOOP & VITRIFICATION
+    // =========================================================================
+    loop(now) {
+      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
+      this.lastFrameTime = now;
+      this.time += dt;
+
+      if (!this.batchWon && this.dom.introOverlay.classList.contains("hidden")) {
+        this.batchElapsed += dt;
+      }
+
+      this.updateVessels(dt);
+      this.particles.update(dt);
+      this.renderer.render({
+        grid: this.grid,
+        beamResult: this.beamResult,
+        hoverCell: this.hoverCell,
+        selectedCell: this.selectedCell,
+        dragState: this.dragState,
+        selectedTool: this.selectedTool,
+        toolOrientation: this.toolOrientation,
+        removeMode: this.removeMode,
+        time: this.time
+      });
+
+      requestAnimationFrame((t) => this.loop(t));
+    }
+
+    updateVessels(dt) {
+      let vitrifiedCount = 0;
+      let needsUiRefresh = false;
+
+      for (const v of this.vessels) {
+        const hits = this.beamResult.vesselHits.get(`${v.x},${v.y}`) || [];
+        const exactHit = hits.some(
+          (h) => h.color === v.targetColor && (!v.requiresCollimated || h.collimated)
+        );
+        const colorOnlyHit = !exactHit && hits.some((h) => h.color === v.targetColor);
+        const wrongHit = !exactHit && !colorOnlyHit && hits.length > 0;
+
+        if (exactHit) {
+          v.feedback = v.vitrified ? "vitrified" : "firing";
+          if (!v.vitrified) {
+            v.vitrification = Math.min(1, v.vitrification + dt * 0.85);
+            needsUiRefresh = true;
+
+            // Emit rising molten glaze embers
+            if (Math.random() < 0.35) {
+              const c = this.renderer.cellCenter(v.x, v.y);
+              const ox = OXIDES[v.targetColor];
+              this.particles.spawn(
+                c.x + (Math.random() - 0.5) * 18,
+                c.y + 8,
+                (Math.random() - 0.5) * 24,
+                -35 - Math.random() * 40,
+                ox.hex,
+                2.1,
+                0.55
+              );
+            }
+
+            if (v.vitrification >= 1) {
+              v.vitrified = true;
+              v.feedback = "vitrified";
+              const c = this.renderer.cellCenter(v.x, v.y);
+              this.particles.burst(c.x, c.y, OXIDES[v.targetColor].hex, 24, 95);
+              this.audio.playVesselLocked();
+            }
+          }
+        } else {
+          // Cool down smoothly if beam is interrupted before finishing
+          if (!v.vitrified && v.vitrification > 0) {
+            v.vitrification = Math.max(0, v.vitrification - dt * 0.55);
+            needsUiRefresh = true;
+          }
+          const nextFb = colorOnlyHit ? "needsCollimated" : wrongHit ? "wrongColor" : "idle";
+          if (v.feedback !== nextFb) {
+            v.feedback = nextFb;
+            needsUiRefresh = true;
+          }
+        }
+
+        if (v.vitrified) vitrifiedCount++;
+      }
+
+      if (needsUiRefresh) {
+        this.updateVesselTelemetry();
+      }
+
+      if (!this.batchWon && this.vessels.length > 0 && vitrifiedCount === this.vessels.length) {
+        this.onBatchComplete();
+      }
+    }
+
+    onBatchComplete() {
+      this.batchWon = true;
+      this.audio.playVictory();
+      const lvl = LEVELS[this.levelIndex];
+      const used = this.getOpticsUsedCount();
+      const stars = used <= lvl.par ? 3 : used <= lvl.par + 2 ? 2 : 1;
+      this.saveProgress(lvl.id, stars);
+
+      this.dom.victoryTitle.textContent = `${lvl.title} Complete`;
+      this.dom.victoryOptics.textContent = `${used} / ${lvl.par}`;
+      this.dom.victoryTime.textContent = formatTime(this.batchElapsed);
+
+      const starEls = this.dom.victoryStars.querySelectorAll(".star");
+      starEls.forEach((el, idx) => {
+        el.classList.toggle("earned", idx < stars);
+      });
+
+      this.dom.victoryNote.textContent =
+        stars === 3
+          ? "Flawless optical alignment achieved within master par."
+          : stars === 2
+            ? "Batch vitrified cleanly. Try fewer optics for 3 stars."
+            : "All vessels vitrified! Optimize your beam paths to reach par.";
+
+      this.dom.nextBatchBtn.textContent =
+        this.levelIndex < LEVELS.length - 1 ? "Next Batch ▶" : "View Kiln Folio";
+
+      setTimeout(() => {
+        if (this.batchWon) {
+          this.dom.victoryOverlay.classList.remove("hidden");
+        }
+      }, 450);
+    }
+
+    // =========================================================================
+    // 11. DOM HUD UPDATES
+    // =========================================================================
+    updateHeaderUI() {
+      const lvl = LEVELS[this.levelIndex];
+      this.dom.levelBadge.textContent = `BATCH ${ROMAN_NUMERALS[this.levelIndex] || lvl.id}`;
+      this.dom.levelTitle.textContent = lvl.title;
+      this.dom.prevLevelBtn.disabled = this.levelIndex === 0;
+      this.dom.nextLevelBtn.disabled = this.levelIndex === LEVELS.length - 1;
+      this.dom.undoBtn.disabled = this.undoStack.length === 0;
+      this.updateOpticsCountUI();
+    }
+
+    updateOpticsCountUI() {
+      const lvl = LEVELS[this.levelIndex];
+      const used = this.getOpticsUsedCount();
+      this.dom.opticsUsedVal.textContent = String(used);
+      this.dom.opticsParVal.textContent = String(lvl.par);
+      this.dom.opticsUsedVal.classList.toggle("over-par", used > lvl.par);
+    }
+
+    updateMuteUI() {
+      this.dom.muteBtn.textContent = this.audio.muted ? "🔇" : "🔊";
+    }
+
+    renderToolDock() {
+      const container = this.dom.toolButtons;
+      container.innerHTML = "";
+
+      for (const tool of TOOL_TYPES) {
+        const count = this.inventory[tool.type] || 0;
+        const initCount = this.initialInventory[tool.type] || 0;
+        const btn = document.createElement("button");
+        btn.className = "tool-btn";
+        if (!this.removeMode && this.selectedTool === tool.type) {
+          btn.classList.add("active");
+        }
+        btn.disabled = count === 0 && initCount === 0;
+        btn.title = `${tool.desc} [Shortcut ${tool.key}]`;
+
+        btn.innerHTML = `
+          <div class="tool-icon-box">${this.getToolSvgIcon(tool.type)}</div>
+          <div class="tool-meta">
+            <span class="tool-name">${tool.name} <kbd>${tool.key}</kbd></span>
+            <span class="tool-sub">${tool.sub}</span>
+          </div>
+          <span class="tool-count ${count === 0 ? "empty" : ""}">${count}</span>
+        `;
+
+        btn.addEventListener("click", () => this.selectTool(tool.type));
+        container.appendChild(btn);
+      }
+
+      this.dom.eraseToolBtn.classList.toggle("active", this.removeMode);
+    }
+
+    getToolSvgIcon(type) {
+      if (type === "mirror") {
+        return `<svg viewBox="0 0 28 28" width="22" height="22">
+          <line x1="6" y1="22" x2="22" y2="6" stroke="#b88746" stroke-width="4" stroke-linecap="round"/>
+          <line x1="6" y1="21" x2="21" y2="6" stroke="#dff6ff" stroke-width="2" stroke-linecap="round"/>
+        </svg>`;
+      }
+      if (type === "splitter") {
+        return `<svg viewBox="0 0 28 28" width="22" height="22">
+          <polygon points="14,4 24,14 14,24 4,14" fill="rgba(127,225,255,0.18)" stroke="#7fe1ff" stroke-width="1.5"/>
+          <line x1="7" y1="21" x2="21" y2="7" stroke="#ffffff" stroke-width="2" stroke-dasharray="3 2"/>
+        </svg>`;
+      }
+      if (type === "collimator") {
+        return `<svg viewBox="0 0 28 28" width="22" height="22">
+          <rect x="6" y="4" width="16" height="4" rx="1.5" fill="#c89752"/>
+          <rect x="6" y="20" width="16" height="4" rx="1.5" fill="#c89752"/>
+          <ellipse cx="11" cy="14" rx="2.5" ry="6" fill="rgba(255,235,170,0.6)" stroke="#ffe6a3"/>
+          <ellipse cx="17" cy="14" rx="2.5" ry="6" fill="rgba(255,235,170,0.6)" stroke="#ffe6a3"/>
+        </svg>`;
+      }
+      return `<svg viewBox="0 0 28 28" width="22" height="22">
+        <polygon points="14,4 23,9 23,19 14,24 5,19 5,9" fill="#261b17" stroke="#c89752" stroke-width="1.6"/>
+        <circle cx="14" cy="14" r="4" fill="#34eb89"/>
+      </svg>`;
+    }
+
+    updateVesselTelemetry() {
+      const container = this.dom.vesselList;
+      container.innerHTML = "";
+      let doneCount = 0;
+
+      for (const v of this.vessels) {
+        if (v.vitrified) doneCount++;
+        const ox = OXIDES[v.targetColor] || OXIDES[1];
+        const pct = Math.round(v.vitrification * 100);
+        const item = document.createElement("div");
+        item.className = `vessel-item ${v.vitrified ? "vitrified" : ""}`;
+
+        let statusHtml = `<span>Unfired Bisque</span><span>${pct}%</span>`;
+        if (v.vitrified) {
+          statusHtml = `<span class="done">Vitrified Seal Locked</span><span>100%</span>`;
+        } else if (v.feedback === "firing") {
+          statusHtml = `<span style="color:${ox.hex}">Vitrifying (${ox.temp})...</span><span>${pct}%</span>`;
+        } else if (v.feedback === "needsCollimated") {
+          statusHtml = `<span class="warn">Needs Collimator Lens</span><span>${pct}%</span>`;
+        } else if (v.feedback === "wrongColor") {
+          statusHtml = `<span class="warn">Incorrect Oxide Beam</span><span>${pct}%</span>`;
+        }
+
+        const dotHtml = ox.bits
+          .map((b) => `<span class="swatch ${OXIDES[b].name.toLowerCase()}" style="width:8px;height:8px"></span>`)
+          .join("");
+
+        item.innerHTML = `
+          <div class="vessel-top">
+            <div class="vessel-name-wrap">
+              <span class="swatch ${ox.name.toLowerCase()}"></span>
+              <span>${VESSEL_NAMES[v.shape] || "Vessel"}</span>
+            </div>
+            <div class="glaze-tag">
+              ${dotHtml}
+              <span>${ox.name}</span>
+              ${v.requiresCollimated ? `<span class="fire-badge">◆ HIGH-FIRE</span>` : ""}
+            </div>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" style="width:${pct}%; background:${ox.hex};"></div>
+          </div>
+          <div class="vessel-status-line">${statusHtml}</div>
+        `;
+        container.appendChild(item);
+      }
+
+      this.dom.batchProgressPill.textContent = `${doneCount} / ${this.vessels.length} Fired`;
+    }
+
+    updateInspector() {
+      const target = this.hoverCell || this.selectedCell;
+      if (!target) {
+        this.dom.inspectorCoord.textContent = "--";
+        this.dom.inspectorBody.innerHTML = `<p class="muted-hint">${LEVELS[this.levelIndex].subtitle}</p>`;
+        return;
+      }
+
+      this.dom.inspectorCoord.textContent = `(${target.x}, ${target.y})`;
+      const cell = this.grid[target.y][target.x];
+      if (!cell) {
+        const toolName = TOOL_MAP[this.selectedTool]?.name || "Optic";
+        this.dom.inspectorBody.innerHTML = `
+          <strong>Empty Kiln Tile</strong><br/>
+          Click to place <strong>${toolName}</strong> (${this.inventory[this.selectedTool] || 0} left in tray).
+        `;
+        return;
+      }
+
+      if (cell.kind === "brick") {
+        this.dom.inspectorBody.innerHTML = `<strong>Refractory Brick</strong><br/>Solid kiln masonry. Blocks all thermal beams.`;
+      } else if (cell.kind === "emitter") {
+        const ox = OXIDES[cell.color];
+        this.dom.inspectorBody.innerHTML = `
+          <strong>${ox.name} Kiln Nozzle</strong><br/>
+          Firing <strong>${ox.name}</strong> beam <strong>${DIR_NAMES[cell.orient]}</strong>.
+        `;
+      } else if (cell.kind === "vessel") {
+        const ox = OXIDES[cell.targetColor];
+        const req = cell.requiresCollimated ? "Requires <strong>Collimated High-Fire</strong> beam." : "Accepts standard or collimated beam.";
+        this.dom.inspectorBody.innerHTML = `
+          <strong>${VESSEL_NAMES[cell.shape]}</strong> — Target: <strong>${ox.name}</strong><br/>
+          ${req}
+        `;
+      } else if (TOOL_MAP[cell.kind]) {
+        const t = TOOL_MAP[cell.kind];
+        const lockNote = cell.locked ? "<em>(Bolted to kiln floor)</em>" : "Click to rotate · Right-click to remove · Drag to move.";
+        this.dom.inspectorBody.innerHTML = `
+          <strong>${t.name}</strong> ${lockNote}<br/>
+          ${t.desc}
+        `;
+      }
+    }
+
+    openFolioModal() {
+      const grid = this.dom.folioGrid;
+      grid.innerHTML = "";
+      LEVELS.forEach((lvl, idx) => {
+        const earned = this.progress[lvl.id] || 0;
+        const btn = document.createElement("button");
+        btn.className = `folio-item ${idx === this.levelIndex ? "current" : ""}`;
+        const starsHtml = [1, 2, 3]
+          .map((n) => `<span class="${n <= earned ? "on" : ""}">★</span>`)
+          .join("");
+
+        btn.innerHTML = `
+          <div>
+            <div class="folio-item-num">BATCH ${ROMAN_NUMERALS[idx] || lvl.id} · PAR ${lvl.par}</div>
+            <div class="folio-item-name">${lvl.title}</div>
+            <div class="folio-item-sub">${lvl.vessels.length} Vessel${lvl.vessels.length > 1 ? "s" : ""}</div>
+          </div>
+          <div class="folio-stars">${starsHtml}</div>
+        `;
+        btn.addEventListener("click", () => {
+          this.dom.folioModal.classList.add("hidden");
+          this.dom.introOverlay.classList.add("hidden");
+          this.loadLevel(idx);
+        });
+        grid.appendChild(btn);
+      });
+      this.dom.folioModal.classList.remove("hidden");
+    }
+  }
+
+  // Boot the Kiln Studio on DOM Ready
+  window.addEventListener("DOMContentLoaded", () => {
+    window.kilnGame = new KilnGame();
+  });
+})();
