@@ -637,6 +637,16 @@
       this.cellSize = 70;
       this.originX = 0;
       this.originY = 0;
+
+      // Ambient drifting furnace embers in outer kiln surround
+      this.ambientEmbers = Array.from({ length: 24 }, (_, i) => ({
+        u: (i * 0.6180339) % 1,
+        v: Math.random(),
+        speed: 0.035 + Math.random() * 0.055,
+        size: 1.2 + Math.random() * 2.0,
+        drift: (Math.random() - 0.5) * 0.03,
+        phase: Math.random() * Math.PI * 2
+      }));
     }
 
     resize(containerWidth, containerHeight) {
@@ -646,8 +656,8 @@
       this.canvas.width = Math.floor(this.width * this.dpr);
       this.canvas.height = Math.floor(this.height * this.dpr);
 
-      const padX = 28;
-      const padY = 24;
+      const padX = Math.max(22, Math.min(54, Math.floor(this.width * 0.055)));
+      const padY = Math.max(20, Math.min(44, Math.floor(this.height * 0.065)));
       const availW = this.width - padX * 2;
       const availH = this.height - padY * 2;
       this.cellSize = Math.floor(Math.min(availW / GRID_COLS, availH / GRID_ROWS));
@@ -680,9 +690,11 @@
       ctx.scale(this.dpr, this.dpr);
       ctx.clearRect(0, 0, this.width, this.height);
 
+      this.drawKilnEnvironment(ctx, state.time);
       this.drawChamberBackdrop(ctx, state.time);
       this.drawGrid(ctx, state);
       this.drawBeams(ctx, state.beamResult.segments, state.time);
+      this.drawActiveNodeFlares(ctx, state.beamResult.activeNodes, state.time);
       this.drawCells(ctx, state);
       this.drawHoverGhost(ctx, state);
       this.particles.draw(ctx);
@@ -690,37 +702,147 @@
       ctx.restore();
     }
 
+    drawKilnEnvironment(ctx, time) {
+      const w = this.width;
+      const h = this.height;
+
+      // Industrial brick wall base
+      const wallGrad = ctx.createLinearGradient(0, 0, 0, h);
+      wallGrad.addColorStop(0, "#160c08");
+      wallGrad.addColorStop(0.5, "#23130d");
+      wallGrad.addColorStop(1, "#140a07");
+      ctx.fillStyle = wallGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Staggered brick masonry texture across outer chamber walls
+      const brickW = 54;
+      const brickH = 26;
+      ctx.save();
+      for (let row = 0; row * brickH < h; row++) {
+        const y = row * brickH;
+        const offset = (row % 2) * (brickW * 0.5);
+        for (let col = -1; col * brickW < w + brickW; col++) {
+          const x = col * brickW + offset;
+          const hash = ((row * 37 + col * 17) & 7) / 7;
+          const shade = Math.floor(24 + hash * 16);
+          ctx.fillStyle = `rgb(${shade + 12}, ${Math.floor(shade * 0.6)}, ${Math.floor(shade * 0.42)})`;
+          ctx.fillRect(x + 1, y + 1, brickW - 2, brickH - 2);
+        }
+      }
+
+      // Industrial iron tie-bars & riveted struts along top & bottom edges
+      const barH = 12;
+      ctx.fillStyle = "#191210";
+      ctx.fillRect(0, 0, w, barH);
+      ctx.fillRect(0, h - barH, w, barH);
+      ctx.strokeStyle = "#5c3f28";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, barH);
+      ctx.lineTo(w, barH);
+      ctx.moveTo(0, h - barH);
+      ctx.lineTo(w, h - barH);
+      ctx.stroke();
+
+      // Glowing side furnace vents (left & right walls)
+      const boardW = this.cellSize * GRID_COLS;
+      const boardH = this.cellSize * GRID_ROWS;
+      const leftMargin = this.originX;
+      const rightMargin = w - (this.originX + boardW);
+      const ventW = Math.min(26, Math.max(10, Math.min(leftMargin, rightMargin) - 18));
+
+      if (ventW >= 10) {
+        const ventH = Math.min(84, boardH * 0.24);
+        const flicker = 0.72 + 0.22 * Math.sin(time * 3.8);
+        const ventYs = [this.originY + boardH * 0.26, this.originY + boardH * 0.74];
+
+        for (const vy of ventYs) {
+          for (const vx of [this.originX - ventW - 14, this.originX + boardW + 14]) {
+            const cx = vx + ventW * 0.5;
+            const glow = ctx.createRadialGradient(cx, vy, 2, cx, vy, ventW * 2.4);
+            glow.addColorStop(0, `rgba(255, 132, 36, ${0.42 * flicker})`);
+            glow.addColorStop(1, "rgba(255, 90, 18, 0)");
+            ctx.fillStyle = glow;
+            ctx.beginPath();
+            ctx.arc(cx, vy, ventW * 2.4, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = "#120906";
+            ctx.strokeStyle = "#7a532c";
+            ctx.lineWidth = 1.5;
+            this.roundRect(ctx, vx, vy - ventH * 0.5, ventW, ventH, 4);
+            ctx.fill();
+            ctx.stroke();
+
+            // Glowing grate slits
+            ctx.strokeStyle = `rgba(255, 148, 52, ${0.85 * flicker})`;
+            ctx.lineWidth = 2;
+            for (let sIdx = -2; sIdx <= 2; sIdx++) {
+              const sy = vy + sIdx * (ventH * 0.16);
+              ctx.beginPath();
+              ctx.moveTo(vx + 3, sy);
+              ctx.lineTo(vx + ventW - 3, sy);
+              ctx.stroke();
+            }
+          }
+        }
+      }
+
+      // Vignette & warm central furnace lighting across walls
+      const furnaceGlow = ctx.createRadialGradient(
+        w * 0.5,
+        h * 0.52,
+        Math.min(boardW, boardH) * 0.25,
+        w * 0.5,
+        h * 0.5,
+        Math.max(w, h) * 0.72
+      );
+      furnaceGlow.addColorStop(0, "rgba(255, 118, 32, 0.12)");
+      furnaceGlow.addColorStop(0.55, "rgba(35, 16, 10, 0.45)");
+      furnaceGlow.addColorStop(1, "rgba(10, 5, 3, 0.88)");
+      ctx.fillStyle = furnaceGlow;
+      ctx.fillRect(0, 0, w, h);
+
+      // Ambient drifting furnace embers in background
+      ctx.globalCompositeOperation = "lighter";
+      for (const em of this.ambientEmbers) {
+        const yFrac = (em.v - time * em.speed) % 1;
+        const py = (yFrac < 0 ? yFrac + 1 : yFrac) * h;
+        const px = (em.u * w + Math.sin(time * 1.4 + em.phase) * 14 + w) % w;
+        const alpha = Math.sin(((py / h) * Math.PI)) * 0.45;
+        ctx.fillStyle = `rgba(255, 154, 62, ${Math.max(0, alpha)})`;
+        ctx.beginPath();
+        ctx.arc(px, py, em.size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     drawChamberBackdrop(ctx, time) {
-      // Warm glowing orange kiln hearth ambiance behind board
-      const cx = this.width * 0.5;
-      const cy = this.height * 0.5;
       const boardW = this.cellSize * GRID_COLS;
       const boardH = this.cellSize * GRID_ROWS;
 
-      const bgGrad = ctx.createRadialGradient(cx, cy, 40, cx, cy, Math.max(boardW, boardH) * 0.82);
-      bgGrad.addColorStop(0, "rgba(255, 118, 32, 0.14)");
-      bgGrad.addColorStop(0.55, "rgba(92, 42, 18, 0.12)");
-      bgGrad.addColorStop(1, "rgba(18, 9, 6, 0.58)");
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, this.width, this.height);
-
-      // Dark brown stoneware & golden brass chamber bezel around grid
-      const framePad = 10;
+      // Sculpted dark-brown stoneware & golden brass chamber bezel framing playable floor
+      const framePad = 12;
       const fx = this.originX - framePad;
       const fy = this.originY - framePad;
       const fw = boardW + framePad * 2;
       const fh = boardH + framePad * 2;
 
-      ctx.fillStyle = "#1b100b";
-      ctx.strokeStyle = "#8a6129";
-      ctx.lineWidth = 2.2;
+      ctx.save();
+      ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
+      ctx.shadowBlur = 22;
+      ctx.fillStyle = "#190e0a";
+      ctx.strokeStyle = "#a37333";
+      ctx.lineWidth = 2.5;
       this.roundRect(ctx, fx, fy, fw, fh, 12);
       ctx.fill();
+      ctx.shadowBlur = 0;
       ctx.stroke();
 
-      // Golden brass corner rivets
+      // Golden brass corner rivets & mounting brackets
       ctx.fillStyle = "#e6b450";
-      const inset = 5;
+      const inset = 6;
       for (const [rx, ry] of [
         [fx + inset, fy + inset],
         [fx + fw - inset, fy + inset],
@@ -728,14 +850,14 @@
         [fx + fw - inset, fy + fh - inset]
       ]) {
         ctx.beginPath();
-        ctx.arc(rx, ry, 2.5, 0, Math.PI * 2);
+        ctx.arc(rx, ry, 2.8, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // Subtle animated glowing-orange hearth shimmer along inner rim
-      const pulse = 0.32 + 0.12 * Math.sin(time * 2.1);
+      // Subtle animated glowing-orange hearth shimmer along inner firing floor rim
+      const pulse = 0.34 + 0.14 * Math.sin(time * 2.2);
       ctx.strokeStyle = `rgba(255, 138, 48, ${pulse})`;
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1.4;
       this.roundRect(
         ctx,
         this.originX - 3,
@@ -745,6 +867,7 @@
         6
       );
       ctx.stroke();
+      ctx.restore();
     }
 
     drawGrid(ctx, state) {
@@ -765,12 +888,26 @@
             ctx.fillRect(0, 0, 80, 80);
             ctx.restore();
           } else {
-            ctx.fillStyle = (x + y) % 2 === 0 ? "#1f1714" : "#1b1411";
+            ctx.fillStyle = (x + y) % 2 === 0 ? "#241712" : "#1e130f";
             ctx.fillRect(px + 1, py + 1, s - 2, s - 2);
           }
 
-          // Tile seam
-          ctx.strokeStyle = "rgba(68, 48, 37, 0.55)";
+          // Warm ceramic glaze sheen on alternating tiles
+          if ((x + y) % 2 === 0) {
+            ctx.fillStyle = "rgba(235, 198, 146, 0.03)";
+            ctx.fillRect(px + 2, py + 2, s - 4, s - 4);
+          }
+
+          // Recessed node socket marker on empty tiles for clear placement affordance
+          if (state.grid[y][x] === null) {
+            ctx.fillStyle = "rgba(218, 178, 122, 0.14)";
+            ctx.beginPath();
+            ctx.arc(px + s * 0.5, py + s * 0.5, 2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Refractory mortar seam
+          ctx.strokeStyle = "rgba(78, 50, 34, 0.65)";
           ctx.lineWidth = 1;
           ctx.strokeRect(px + 0.5, py + 0.5, s - 1, s - 1);
 
@@ -778,15 +915,35 @@
           const isHover = state.hoverCell && state.hoverCell.x === x && state.hoverCell.y === y;
           const isSelected = state.selectedCell && state.selectedCell.x === x && state.selectedCell.y === y;
           if (isSelected) {
-            ctx.strokeStyle = "rgba(230, 181, 92, 0.85)";
+            ctx.strokeStyle = "rgba(247, 214, 130, 0.9)";
             ctx.lineWidth = 2;
             ctx.strokeRect(px + 2, py + 2, s - 4, s - 4);
           } else if (isHover) {
-            ctx.fillStyle = "rgba(255, 184, 108, 0.06)";
+            ctx.fillStyle = "rgba(255, 152, 66, 0.09)";
             ctx.fillRect(px + 1, py + 1, s - 2, s - 2);
           }
         }
       }
+    }
+
+    drawActiveNodeFlares(ctx, activeNodes, time) {
+      if (!activeNodes || activeNodes.size === 0) return;
+      const s = this.cellSize;
+      const pulse = 0.75 + 0.25 * Math.sin(time * 6);
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (const key of activeNodes) {
+        const [gx, gy] = key.split(",").map(Number);
+        const { x: cx, y: cy } = this.cellCenter(gx, gy);
+        const flare = ctx.createRadialGradient(cx, cy, 2, cx, cy, s * 0.44);
+        flare.addColorStop(0, `rgba(255, 224, 165, ${0.28 * pulse})`);
+        flare.addColorStop(1, "rgba(255, 140, 42, 0)");
+        ctx.fillStyle = flare;
+        ctx.beginPath();
+        ctx.arc(cx, cy, s * 0.44, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     drawBeams(ctx, segments, time) {
