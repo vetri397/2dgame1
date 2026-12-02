@@ -285,16 +285,10 @@
   // =========================================================================
   class ParticleBeamSystem {
     constructor(rayCount = 5, particleCount = 140) {
-      this.rayCount = rayCount;
+      this.particleCount = particleCount;
+      this.rayCount = 0;
       this.bounds = { leftX: 40, rightX: 760, topY: 40, bottomY: 520 };
-
-      this.rays = Array.from({ length: rayCount }, (_, i) => ({
-        index: i,
-        frac: rayCount === 1 ? 0.5 : i / (rayCount - 1),
-        speed: 0.22 + (i % 3) * 0.045,
-        phase: i * 1.35,
-        pulses: [i * 0.19, (i * 0.19 + 0.34) % 1, (i * 0.19 + 0.68) % 1]
-      }));
+      this.rays = [];
 
       this.nodeFractions = [
         { x: 0.16, y: 0.3 },
@@ -302,13 +296,27 @@
       ];
       this.nodes = [];
       this.obstacles = [];
-      this.rayParticles = Array.from({ length: particleCount }, (_, i) =>
-        this.createRayParticle(i % rayCount, Math.random())
-      );
+      this.rayParticles = [];
 
       this.segmentMotes = [];
       this.maxSegmentMotes = 110;
       this.moteAccumulator = 0;
+      this.setRayCount(rayCount);
+    }
+
+    setRayCount(rayCount) {
+      this.rayCount = Math.max(1, Math.floor(rayCount));
+      this.rays = Array.from({ length: this.rayCount }, (_, i) => ({
+        index: i,
+        frac: this.rayCount === 1 ? 0.5 : i / (this.rayCount - 1),
+        speed: 0.22 + (i % 3) * 0.045,
+        phase: i * 1.35,
+        pulses: [i * 0.19, (i * 0.19 + 0.34) % 1, (i * 0.19 + 0.68) % 1]
+      }));
+      this.rayParticles = Array.from({ length: this.particleCount }, (_, i) =>
+        this.createRayParticle(i % this.rayCount, Math.random())
+      );
+      this.updateRayGeometry();
     }
 
     createRayParticle(rayIndex, startFracX = 0) {
@@ -438,6 +446,19 @@
       const node = this.nodes[index];
       if (!node) return;
       this.moveNodeTo(index, node.x + dx, node.y + dy);
+    }
+
+    resetNodes() {
+      this.nodeFractions = [
+        { x: 0.16, y: 0.3 },
+        { x: 0.16, y: 0.7 }
+      ];
+      const { leftX, rightX, topY, bottomY } = this.bounds;
+      this.nodes = this.nodeFractions.map((node) => ({
+        x: leftX + node.x * (rightX - leftX),
+        y: topY + node.y * (bottomY - topY)
+      }));
+      this.updateRayGeometry();
     }
 
     updateRayGeometry() {
@@ -579,6 +600,7 @@
         apertureHeight,
         raysThrough: apertureRayYs.length,
         rayCount: this.rays.length,
+        beamRadius: rayRadius,
         obstacleCollisions,
         nodeCollisions: [...this.nodeCollisions],
         passesAperture,
@@ -659,6 +681,27 @@
     drawGoldenRays(ctx, time) {
       ctx.save();
       const { x: targetX, y: targetY, height: apertureHeight } = this.aperture;
+
+      if (this.rayCount === 1 && this.rays[0]?.length) {
+        const [ray] = this.rays;
+        const width = Math.max(4, this.alignment.beamWidth);
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.lineCap = "round";
+        ctx.strokeStyle = "rgba(255, 190, 64, 0.12)";
+        ctx.lineWidth = width + 12;
+        ctx.beginPath();
+        ctx.moveTo(ray.start.x, ray.start.y);
+        ctx.lineTo(ray.end.x, ray.end.y);
+        ctx.stroke();
+        ctx.strokeStyle = "rgba(255, 220, 120, 0.22)";
+        ctx.lineWidth = width;
+        ctx.beginPath();
+        ctx.moveTo(ray.start.x, ray.start.y);
+        ctx.lineTo(ray.end.x, ray.end.y);
+        ctx.stroke();
+        ctx.restore();
+      }
 
       for (const ray of this.rays) {
         if (!ray.length) continue;
@@ -1034,17 +1077,16 @@
   const LEVELS = [
     {
       id: 1,
-      title: "First Firing",
-      subtitle: "Learn to steer thermal beams with Refractory Mirrors.",
-      par: 2,
-      inventory: { mirror: 3, splitter: 0, collimator: 0, mixer: 0 },
-      emitters: [{ x: 0, y: 3, dir: DIR.E, color: 1 }],
-      vessels: [{ x: 7, y: 1, color: 1, collimated: false, shape: "moonjar" }],
-      bricks: [
-        { x: 4, y: 2 },
-        { x: 4, y: 3 },
-        { x: 4, y: 4 }
-      ],
+      title: "Beam Basics",
+      subtitle: "Welcome to the kiln! Drag nodes A and B closer together to narrow the beam, then guide it through the glowing aperture on the right.",
+      tutorial: true,
+      objective: "aperture",
+      rayCount: 1,
+      par: 0,
+      inventory: { mirror: 0, splitter: 0, collimator: 0, mixer: 0 },
+      emitters: [],
+      vessels: [],
+      bricks: [],
       fixedOptics: []
     },
     {
@@ -1275,7 +1317,7 @@
       ctx.scale(this.dpr, this.dpr);
       ctx.clearRect(0, 0, this.width, this.height);
 
-      this.drawKilnEnvironment(ctx, state.time);
+      this.drawKilnEnvironment(ctx, state.time, state.tutorial);
       this.drawChamberBackdrop(ctx, state.time);
       this.drawGrid(ctx, state);
       if (this.particleBeams) {
@@ -1294,7 +1336,7 @@
       ctx.restore();
     }
 
-    drawKilnEnvironment(ctx, time) {
+    drawKilnEnvironment(ctx, time, tutorial = false) {
       const w = this.width;
       const h = this.height;
 
@@ -1395,17 +1437,18 @@
       ctx.fillStyle = furnaceGlow;
       ctx.fillRect(0, 0, w, h);
 
-      // Ambient drifting furnace embers in background
-      ctx.globalCompositeOperation = "lighter";
-      for (const em of this.ambientEmbers) {
-        const yFrac = (em.v - time * em.speed) % 1;
-        const py = (yFrac < 0 ? yFrac + 1 : yFrac) * h;
-        const px = (em.u * w + Math.sin(time * 1.4 + em.phase) * 14 + w) % w;
-        const alpha = Math.sin(((py / h) * Math.PI)) * 0.45;
-        ctx.fillStyle = `rgba(255, 154, 62, ${Math.max(0, alpha)})`;
-        ctx.beginPath();
-        ctx.arc(px, py, em.size, 0, Math.PI * 2);
-        ctx.fill();
+      if (!tutorial) {
+        ctx.globalCompositeOperation = "lighter";
+        for (const em of this.ambientEmbers) {
+          const yFrac = (em.v - time * em.speed) % 1;
+          const py = (yFrac < 0 ? yFrac + 1 : yFrac) * h;
+          const px = (em.u * w + Math.sin(time * 1.4 + em.phase) * 14 + w) % w;
+          const alpha = Math.sin(((py / h) * Math.PI)) * 0.45;
+          ctx.fillStyle = `rgba(255, 154, 62, ${Math.max(0, alpha)})`;
+          ctx.beginPath();
+          ctx.arc(px, py, em.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
       ctx.restore();
     }
@@ -2206,6 +2249,11 @@
         alignmentMeter: document.getElementById("alignmentMeter"),
         alignmentMeterFill: document.getElementById("alignmentMeterFill"),
         alignmentDetails: document.getElementById("alignmentDetails"),
+        toolDock: document.getElementById("toolDock"),
+        controlsBanner: document.getElementById("controlsBanner"),
+        tutorialControls: document.getElementById("tutorialControls"),
+        vesselPanel: document.getElementById("vesselPanel"),
+        chemistryPanel: document.getElementById("chemistryPanel"),
         prevLevelBtn: document.getElementById("prevLevelBtn"),
         nextLevelBtn: document.getElementById("nextLevelBtn"),
         folioBtn: document.getElementById("folioBtn"),
@@ -2295,6 +2343,8 @@
       this.levelIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
       const lvl = LEVELS[this.levelIndex];
 
+      this.particleBeams.setRayCount(lvl.rayCount || 5);
+      this.particleBeams.resetNodes();
       this.grid = Array.from({ length: GRID_ROWS }, () => Array(GRID_COLS).fill(null));
       this.vessels = [];
       this.inventory = { ...lvl.inventory };
@@ -2349,6 +2399,11 @@
 
       this.dom.victoryOverlay.classList.add("hidden");
       this.recomputeBeams();
+      this.dom.toolDock.classList.toggle("hidden", Boolean(lvl.tutorial));
+      this.dom.controlsBanner.classList.toggle("hidden", Boolean(lvl.tutorial));
+      this.dom.tutorialControls.classList.toggle("hidden", !lvl.tutorial);
+      this.dom.vesselPanel.classList.toggle("hidden", Boolean(lvl.tutorial));
+      this.dom.chemistryPanel.classList.toggle("hidden", Boolean(lvl.tutorial));
       this.renderToolDock();
       this.updateHeaderUI();
       this.updateVesselTelemetry();
@@ -2854,6 +2909,7 @@
         toolOrientation: this.toolOrientation,
         removeMode: this.removeMode,
         selectedControlNode: this.selectedControlNode,
+        tutorial: Boolean(LEVELS[this.levelIndex].tutorial),
         time: this.time
       });
 
@@ -2921,12 +2977,14 @@
         this.updateVesselTelemetry();
       }
 
-      if (
-        !this.batchWon &&
+      const apertureObjectiveComplete =
+        LEVELS[this.levelIndex].objective === "aperture" &&
+        this.particleBeams.alignment.passesAperture;
+      const vesselObjectiveComplete =
         this.vessels.length > 0 &&
         vitrifiedCount === this.vessels.length &&
-        this.particleBeams.alignment.passesAperture
-      ) {
+        this.particleBeams.alignment.passesAperture;
+      if (!this.batchWon && (apertureObjectiveComplete || vesselObjectiveComplete)) {
         this.onBatchComplete();
       }
     }
@@ -2948,8 +3006,9 @@
         el.classList.toggle("earned", idx < stars);
       });
 
-      this.dom.victoryNote.textContent =
-        stars === 3
+      this.dom.victoryNote.textContent = lvl.tutorial
+        ? "Excellent work! You narrowed the parallel beam and guided it cleanly through the target aperture."
+        : stars === 3
           ? "Flawless optical alignment achieved within master par."
           : stars === 2
             ? "Batch vitrified cleanly. Try fewer optics for 3 stars."
@@ -2972,6 +3031,11 @@
       const lvl = LEVELS[this.levelIndex];
       this.dom.levelBadge.textContent = `LEVEL ${this.levelIndex + 1} / ${LEVELS.length}`;
       this.dom.levelTitle.textContent = lvl.title;
+      this.dom.toolDock.classList.toggle("hidden", Boolean(lvl.tutorial));
+      this.dom.controlsBanner.classList.toggle("hidden", Boolean(lvl.tutorial));
+      this.dom.tutorialControls.classList.toggle("hidden", !lvl.tutorial);
+      this.dom.vesselPanel.classList.toggle("hidden", Boolean(lvl.tutorial));
+      this.dom.chemistryPanel.classList.toggle("hidden", Boolean(lvl.tutorial));
       this.dom.prevLevelBtn.disabled = this.levelIndex === 0;
       this.dom.nextLevelBtn.disabled = this.levelIndex === LEVELS.length - 1;
       this.dom.undoBtn.disabled = this.undoStack.length === 0;
@@ -3100,15 +3164,23 @@
 
     updateInspector() {
       const target = this.hoverCell || this.selectedCell;
+      const lvl = LEVELS[this.levelIndex];
       if (!target) {
         this.dom.inspectorCoord.textContent = "--";
-        this.dom.inspectorBody.innerHTML = `<p class="muted-hint">${LEVELS[this.levelIndex].subtitle}</p>`;
+        this.dom.inspectorBody.innerHTML = `<p class="muted-hint">${lvl.subtitle}</p>`;
         return;
       }
 
       this.dom.inspectorCoord.textContent = `(${target.x}, ${target.y})`;
       const cell = this.grid[target.y][target.x];
       if (!cell) {
+        if (lvl.tutorial) {
+          this.dom.inspectorBody.innerHTML =
+            `<strong>Beam Basics</strong><br/>` +
+            `Drag nodes A and B closer together to narrow the beam. ` +
+            `Keep the whole beam inside the target aperture to complete the firing.`;
+          return;
+        }
         const toolName = TOOL_MAP[this.selectedTool]?.name || "Optic";
         this.dom.inspectorBody.innerHTML = `
           <strong>Empty Kiln Tile</strong><br/>

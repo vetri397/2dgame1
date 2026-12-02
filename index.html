@@ -106,7 +106,7 @@
         </div>
 
         <!-- Control Instructions Bar -->
-        <div class="controls-banner" aria-label="Control Instructions">
+        <div id="controlsBanner" class="controls-banner" aria-label="Control Instructions">
           <div class="control-chip"><kbd>Click</kbd><span>Place or Rotate Optic</span></div>
           <div class="control-chip"><kbd>Drag</kbd><span>Reposition Optic</span></div>
           <div class="control-chip"><kbd>Drag A/B</kbd><span>Aim &amp; Narrow Parallel Rays</span></div>
@@ -116,6 +116,12 @@
           <div class="control-chip"><kbd>1</kbd>–<kbd>4</kbd><span>Select Tool</span></div>
           <div class="control-chip"><kbd>R</kbd><span>Rotate</span></div>
           <div class="control-chip"><kbd>Z</kbd><span>Undo</span></div>
+        </div>
+        <div id="tutorialControls" class="controls-banner tutorial-controls hidden" aria-label="Beam Basics Instructions">
+          <div class="control-chip"><kbd>Drag A / B</kbd><span>Move nodes closer to narrow the beam</span></div>
+          <div class="control-chip"><kbd>← ↑ ↓ → / WASD</kbd><span>Aim the beam</span></div>
+          <div class="control-chip"><kbd>[</kbd> / <kbd>]</kbd><span>Select node A / B</span></div>
+          <div class="control-chip"><span>Fit the whole beam through the target aperture to finish</span></div>
         </div>
       </section>
 
@@ -144,7 +150,7 @@
           <p id="alignmentDetails" class="alignment-details">Adjust nodes A and B to fit the parallel rays through the target aperture.</p>
         </div>
 
-        <div class="panel-card">
+        <div id="vesselPanel" class="panel-card">
           <div class="panel-header">
             <h3>Batch Vessels</h3>
             <span class="batch-status-pill" id="batchProgressPill">0 / 1 Fired</span>
@@ -164,7 +170,7 @@
           </div>
         </div>
 
-        <div class="panel-card">
+        <div id="chemistryPanel" class="panel-card">
           <div class="panel-header">
             <h3>Oxide Glaze Chart</h3>
           </div>
