@@ -14,6 +14,7 @@
   const DIR_NAMES = ["North", "East", "South", "West"];
   const ROMAN_NUMERALS = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
   const COLLIMATOR_NODE_RADIUS = 18;
+  const APERTURE_FIRING_DURATION = 0.8;
 
   const OXIDES = {
     1: { id: 1, name: "Ember", hex: "#ff7b24", glow: "rgba(255, 123, 36, 0.55)", bits: [1], temp: "1040°C" },
@@ -2586,6 +2587,9 @@
       this.time = 0;
       this.batchElapsed = 0;
       this.batchWon = false;
+      this.firingElapsed = 0;
+      this.firingActive = false;
+      this.persistenceWarning = false;
       this.progress = this.loadProgress();
       this.scoreRecords = this.loadScoreRecords();
 
@@ -2739,7 +2743,12 @@
           rating: result.rating,
           time: this.batchElapsed
         };
-        localStorage.setItem("kgc_score_records", JSON.stringify(this.scoreRecords));
+        try {
+          localStorage.setItem("kgc_score_records", JSON.stringify(this.scoreRecords));
+        } catch (error) {
+          this.persistenceWarning = true;
+          console.error("Unable to save the best-score record to localStorage.", error);
+        }
       }
       return isBest;
     }
@@ -2748,9 +2757,14 @@
       const prev = this.progress[levelId] || 0;
       if (stars > prev) {
         this.progress[levelId] = stars;
-        localStorage.setItem("kgc_progress", JSON.stringify(this.progress));
         this.updateMenuSummary();
         this.updateHeaderUI();
+        try {
+          localStorage.setItem("kgc_progress", JSON.stringify(this.progress));
+        } catch (error) {
+          this.persistenceWarning = true;
+          console.error("Unable to save level progress to localStorage.", error);
+        }
       }
     }
 
@@ -2795,6 +2809,9 @@
       this.particleBeams.clearSegmentMotes();
       this.batchElapsed = 0;
       this.batchWon = false;
+      this.firingElapsed = 0;
+      this.firingActive = false;
+      this.persistenceWarning = false;
       this.lastPressureTime = null;
       this.selectedCell = null;
       this.removeMode = false;
@@ -3324,7 +3341,9 @@
           ? "Crack warning · move clear"
           : null;
       const apertureStatus = this.isAlignmentSuccessful(alignment)
-        ? "Aperture clear"
+        ? this.firingActive
+          ? `Firing beam · ${Math.max(0, APERTURE_FIRING_DURATION - this.firingElapsed).toFixed(1)}s remaining`
+          : "Aperture clear"
         : alignment.passesAperture
           ? "Aperture fit, but alignment is too poor"
           : "Aperture missed";
@@ -3613,13 +3632,31 @@
         this.vessels.length > 0 &&
         vitrifiedCount === this.vessels.length &&
         alignmentReady;
-      if (!this.batchWon && (apertureObjectiveComplete || vesselObjectiveComplete)) {
-        this.onBatchComplete();
+      if (!this.batchWon && apertureObjectiveComplete) {
+        if (!this.firingActive) {
+          this.firingActive = true;
+          this.firingElapsed = 0;
+          this.audio.playBeamActivation();
+        }
+        this.firingElapsed += dt;
+        this.updateAlignmentUI();
+        if (this.firingElapsed >= APERTURE_FIRING_DURATION) {
+          this.onBatchComplete();
+        }
+      } else {
+        const wasFiring = this.firingActive;
+        this.firingActive = false;
+        this.firingElapsed = 0;
+        if (wasFiring) this.updateAlignmentUI();
+        if (!this.batchWon && vesselObjectiveComplete) {
+          this.onBatchComplete();
+        }
       }
     }
 
     onBatchComplete() {
       this.batchWon = true;
+      this.firingActive = false;
       this.advanceTutorial(3);
       this.audio.playAlignmentSuccess();
       this.audio.playVictory();
@@ -3667,6 +3704,9 @@
         this.dom.victoryNote.textContent =
           `${this.dom.victoryNote.textContent} Alignment ${this.particleBeams.alignment.accuracy}% cleared the aperture.`;
       }
+      if (this.persistenceWarning) {
+        this.dom.victoryNote.textContent += " Score or progress could not be saved in this browser.";
+      }
 
       setTimeout(() => {
         if (this.batchWon) {
@@ -3677,6 +3717,8 @@
 
     onBatchFailed(reason = "timeout") {
       this.batchWon = true;
+      this.firingActive = false;
+      this.firingElapsed = 0;
       this.audio.playFailure();
       const centerX = (this.particleBeams.bounds.leftX + this.particleBeams.bounds.rightX) * 0.5;
       const centerY = (this.particleBeams.bounds.topY + this.particleBeams.bounds.bottomY) * 0.5;
