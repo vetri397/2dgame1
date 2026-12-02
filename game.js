@@ -1463,6 +1463,15 @@
       this.cellSize = 70;
       this.originX = 0;
       this.originY = 0;
+      this.fogParticles = Array.from({ length: 28 }, (_, index) => ({
+        x: Math.random(),
+        y: Math.random(),
+        radius: 32 + Math.random() * 76,
+        speed: 5 + Math.random() * 11,
+        drift: (Math.random() - 0.5) * 5,
+        phase: index * 0.73,
+        alpha: 0.35 + Math.random() * 0.65
+      }));
 
       // Ambient drifting furnace embers in outer kiln surround
       this.ambientEmbers = Array.from({ length: 24 }, (_, i) => ({
@@ -1499,6 +1508,23 @@
           this.originY + 12,
           this.originY + boardH - 12
         );
+      }
+    }
+
+    updateFogParticles(dt, pressure, enabled) {
+      if (!enabled) return;
+      const width = this.cellSize * GRID_COLS;
+      const height = this.cellSize * GRID_ROWS;
+      const intensity = Math.max(0, Math.min(1, pressure));
+      for (const particle of this.fogParticles) {
+        particle.x += (particle.speed * (0.25 + intensity * 0.7) * dt) / width;
+        particle.y += (particle.drift * dt) / height;
+        if (particle.x > 1.18) {
+          particle.x = -0.18;
+          particle.y = Math.random();
+        }
+        if (particle.y < -0.12) particle.y = 1.12;
+        if (particle.y > 1.12) particle.y = -0.12;
       }
     }
 
@@ -1548,7 +1574,8 @@
           ctx,
           state.time,
           state.pressure,
-          this.particleBeams.thermalCracks
+          this.particleBeams.thermalCracks,
+          this.fogParticles
         );
       }
 
@@ -1672,7 +1699,7 @@
       ctx.restore();
     }
 
-    drawHighPressureEffects(ctx, time, pressure, thermalCracks = []) {
+    drawHighPressureEffects(ctx, time, pressure, thermalCracks = [], fogParticles = []) {
       const x = this.originX;
       const y = this.originY;
       const width = this.cellSize * GRID_COLS;
@@ -1724,21 +1751,20 @@
         }
       }
 
-      const fogAlpha = 0.015 + intensity * 0.13;
       ctx.globalCompositeOperation = "source-over";
-      ctx.fillStyle = `rgba(191, 176, 159, ${fogAlpha})`;
-      ctx.fillRect(x, y, width, height);
-      for (let i = 0; i < 4; i++) {
-        const drift = ((time * (8 + i * 2) + i * width * 0.31) % (width + 180)) - 90;
-        const fogX = x + drift;
-        const fogY = y + height * (0.2 + i * 0.19) + Math.sin(time * 0.45 + i) * 26;
-        const radius = Math.max(55, width * (0.17 + i * 0.012));
-        const fog = ctx.createRadialGradient(fogX, fogY, 2, fogX, fogY, radius);
-        fog.addColorStop(0, `rgba(215, 205, 190, ${0.025 + intensity * 0.16})`);
-        fog.addColorStop(0.55, `rgba(180, 174, 166, ${0.018 + intensity * 0.10})`);
+      for (const particle of fogParticles) {
+        const px = x + particle.x * width + Math.sin(time * 0.27 + particle.phase) * 13;
+        const py = y + particle.y * height + Math.cos(time * 0.21 + particle.phase) * 9;
+        const radius = particle.radius * (0.8 + intensity * 0.32);
+        const alpha = (0.018 + intensity * 0.07) * particle.alpha;
+        const fog = ctx.createRadialGradient(px, py, radius * 0.08, px, py, radius);
+        fog.addColorStop(0, `rgba(211, 199, 183, ${alpha})`);
+        fog.addColorStop(0.56, `rgba(181, 176, 166, ${alpha * 0.58})`);
         fog.addColorStop(1, "rgba(180, 174, 166, 0)");
         ctx.fillStyle = fog;
-        ctx.fillRect(fogX - radius, fogY - radius, radius * 2, radius * 2);
+        ctx.beginPath();
+        ctx.arc(px, py, radius, 0, Math.PI * 2);
+        ctx.fill();
       }
       ctx.restore();
     }
@@ -3290,6 +3316,11 @@
       this.particleBeams.updateThermalCracks(
         dt,
         this.batchElapsed,
+        Boolean(level.highPressure)
+      );
+      this.renderer.updateFogParticles(
+        dt,
+        level.timeLimit ? this.batchElapsed / level.timeLimit : 0,
         Boolean(level.highPressure)
       );
       if (level.highPressure) this.updateAlignmentUI();
