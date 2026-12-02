@@ -213,6 +213,33 @@
         this.playTone(n, 0.55, "triangle", 0.08, idx * 0.09);
       });
     }
+
+    playBeamActivation() {
+      this.playTone(110, 0.32, "sawtooth", 0.035);
+      this.playTone(330, 0.24, "sine", 0.045, 0.08);
+      this.playTone(494, 0.2, "triangle", 0.035, 0.18);
+    }
+
+    playCollimatorMove() {
+      this.playTone(760, 0.045, "triangle", 0.025);
+      this.playTone(520, 0.055, "sine", 0.022, 0.025);
+    }
+
+    playAlignmentSuccess() {
+      this.playTone(880, 0.18, "sine", 0.065);
+      this.playTone(1174.66, 0.24, "triangle", 0.055, 0.08);
+    }
+
+    playThermalWarning() {
+      this.playTone(220, 0.16, "square", 0.04);
+      this.playTone(196, 0.2, "square", 0.035, 0.2);
+    }
+
+    playFailure() {
+      this.playTone(311, 0.3, "sawtooth", 0.055);
+      this.playTone(233, 0.45, "triangle", 0.06, 0.15);
+      this.playTone(155.56, 0.55, "sine", 0.05, 0.32);
+    }
   }
 
   // =========================================================================
@@ -533,7 +560,7 @@
       const damagedRays = this.rays.filter((ray) => ray.crackDamaged).length;
       this.instability = Math.max(
         0,
-        Math.min(100, this.instability + dt * (damagedRays ? damagedRays * 24 : -8))
+        Math.min(100, this.instability + dt * (damagedRays ? damagedRays * 8 : -12))
       );
       this.thermalCrackWarning = warning;
       this.updateRayGeometry();
@@ -2543,6 +2570,10 @@
       this.selectedControlNode = 0;
       this.tutorialStep = -1;
       this.tutorialActive = false;
+      this.beamActivated = false;
+      this.lastMoveSfxTime = -Infinity;
+      this.crackWarningActive = false;
+      this.lastCrackWarningSfxTime = -Infinity;
       this.undoStack = [];
 
       this.beamResult = { segments: [], vesselHits: new Map(), activeNodes: new Set(), mixerEmitted: new Map() };
@@ -2625,6 +2656,7 @@
         testSoundBtn: document.getElementById("testSoundBtn"),
         victoryOverlay: document.getElementById("victoryOverlay"),
         failureOverlay: document.getElementById("failureOverlay"),
+        failureKicker: document.getElementById("failureKicker"),
         retryFailedLevelBtn: document.getElementById("retryFailedLevelBtn"),
         failureTitle: document.getElementById("failureTitle"),
         failureNote: document.getElementById("failureNote"),
@@ -2751,6 +2783,11 @@
       this.tutorialActive = Boolean(lvl.tutorial);
       this.tutorialStep = this.tutorialActive ? 0 : -1;
       this.selectedControlNode = 0;
+      this.beamActivated = false;
+      this.lastMoveSfxTime = -Infinity;
+      this.crackWarningActive = false;
+      this.lastCrackWarningSfxTime = -Infinity;
+      this.particleBeams.instability = 0;
 
       for (const b of lvl.bricks) {
         this.grid[b.y][b.x] = { kind: "brick", locked: true };
@@ -2957,6 +2994,10 @@
         const pointerY = e.clientY - rect.top;
         const controlNode = this.particleBeams.hitTestNode(pointerX, pointerY);
         if (controlNode !== -1) {
+          if (!this.beamActivated) {
+            this.audio.playBeamActivation();
+            this.beamActivated = true;
+          }
           this.selectControlNode(controlNode);
           const node = this.particleBeams.nodes[controlNode];
           this.controlNodeDrag = {
@@ -3011,11 +3052,20 @@
 
         if (this.controlNodeDrag !== null) {
           this.canvas.style.cursor = "grabbing";
+          const previousNode = this.particleBeams.nodes[this.controlNodeDrag.index];
           this.particleBeams.moveNodeTo(
             this.controlNodeDrag.index,
             e.clientX - rect.left + this.controlNodeDrag.offsetX,
             e.clientY - rect.top + this.controlNodeDrag.offsetY
           );
+          const movedNode = this.particleBeams.nodes[this.controlNodeDrag.index];
+          if (
+            Math.hypot(movedNode.x - previousNode.x, movedNode.y - previousNode.y) > 1 &&
+            this.time - this.lastMoveSfxTime >= 0.16
+          ) {
+            this.audio.playCollimatorMove();
+            this.lastMoveSfxTime = this.time;
+          }
           this.updateAlignmentUI();
           this.updateTutorialFromBeam();
           this.updateInspector();
@@ -3266,6 +3316,10 @@
             : "Aperture missed")}`;
     }
 
+    isAlignmentSuccessful(alignment) {
+      return alignment.passesAperture && alignment.accuracy >= 55;
+    }
+
     updatePressureTimerUI() {
       const timer = this.dom.pressureTimer;
       const limit = LEVELS[this.levelIndex].timeLimit;
@@ -3366,6 +3420,10 @@
         dx * distance,
         dy * distance
       );
+      if (this.time - this.lastMoveSfxTime >= 0.22) {
+        this.audio.playCollimatorMove();
+        this.lastMoveSfxTime = this.time;
+      }
       this.updateAlignmentUI();
       this.updateTutorialFromBeam();
     }
@@ -3389,6 +3447,16 @@
         this.batchElapsed,
         Boolean(level.highPressure)
       );
+      const crackWarningActive = Boolean(this.particleBeams.thermalCrackWarning);
+      if (
+        crackWarningActive &&
+        !this.crackWarningActive &&
+        this.time - this.lastCrackWarningSfxTime >= 1.5
+      ) {
+        this.audio.playThermalWarning();
+        this.lastCrackWarningSfxTime = this.time;
+      }
+      this.crackWarningActive = crackWarningActive;
       this.renderer.updateFogParticles(
         dt,
         level.timeLimit ? this.batchElapsed / level.timeLimit : 0,
@@ -3499,9 +3567,7 @@
         this.updateVesselTelemetry();
       }
 
-      const alignmentReady =
-        this.particleBeams.alignment.passesAperture &&
-        this.particleBeams.alignment.accuracy >= 55;
+      const alignmentReady = this.isAlignmentSuccessful(this.particleBeams.alignment);
       const apertureObjectiveComplete =
         LEVELS[this.levelIndex].objective === "aperture" &&
         alignmentReady;
@@ -3517,7 +3583,10 @@
     onBatchComplete() {
       this.batchWon = true;
       this.advanceTutorial(3);
+      this.audio.playAlignmentSuccess();
       this.audio.playVictory();
+      const aperture = this.particleBeams.aperture;
+      this.particles.burst(aperture.x - 12, aperture.y, "#86ffc0", 44, 125);
       const lvl = LEVELS[this.levelIndex];
       const used = this.getOpticsUsedCount();
       const stars = used <= lvl.par ? 3 : used <= lvl.par + 2 ? 2 : 1;
@@ -3566,11 +3635,17 @@
 
     onBatchFailed(reason = "timeout") {
       this.batchWon = true;
+      this.audio.playFailure();
+      const centerX = (this.particleBeams.bounds.leftX + this.particleBeams.bounds.rightX) * 0.5;
+      const centerY = (this.particleBeams.bounds.topY + this.particleBeams.bounds.bottomY) * 0.5;
+      this.particles.burst(centerX, centerY, "#ff6545", 32, 90);
       if (reason === "instability") {
+        this.dom.failureKicker.textContent = "THERMAL INSTABILITY";
         this.dom.failureTitle.textContent = "The beam collapsed";
         this.dom.failureNote.textContent =
           "Thermal cracks overwhelmed the beam stability. Let the cracks pass, then realign and try again.";
       } else {
+        this.dom.failureKicker.textContent = "FIRING WINDOW CLOSED";
         this.dom.failureTitle.textContent = "The kiln cooled out";
         this.dom.failureNote.textContent =
           "The beam did not clear the aperture with stable alignment before time ran out.";
@@ -3607,6 +3682,8 @@
 
     updateMuteUI() {
       this.dom.muteBtn.textContent = this.audio.muted ? "🔇" : "🔊";
+      this.dom.muteBtn.setAttribute("aria-pressed", String(!this.audio.muted));
+      this.dom.muteBtn.title = this.audio.muted ? "Turn sound on" : "Turn sound off";
     }
 
     renderToolDock() {

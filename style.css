@@ -889,6 +889,24 @@ kbd {
   z-index: 50;
 }
 
+.overlay-backdrop:not(.hidden) {
+  animation: overlayFadeIn 220ms ease-out both;
+}
+
+.overlay-backdrop:not(.hidden) > .modal-card {
+  animation: resultCardEnter 300ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes overlayFadeIn {
+  from { opacity: 0; backdrop-filter: blur(0); }
+  to { opacity: 1; backdrop-filter: blur(6px); }
+}
+
+@keyframes resultCardEnter {
+  from { opacity: 0; transform: translateY(14px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
 .canvas-frame .overlay-backdrop {
   position: absolute;
   z-index: 25;
@@ -1300,6 +1318,7 @@ kbd {
   display: flex;
   justify-content: center;
   gap: 12px;
+  flex-wrap: wrap;
 }
 
 .failure-card {
@@ -1325,6 +1344,7 @@ kbd {
 
 .primary-btn:hover {
   filter: brightness(1.08);
+  transform: translateY(-2px);
 }
 
 .primary-btn:active {
@@ -1340,11 +1360,14 @@ kbd {
   padding: 10px 18px;
   border-radius: 9px;
   cursor: pointer;
+  transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .secondary-btn:hover {
   background: #3b2419;
   border-color: var(--gold-primary);
+  box-shadow: 0 5px 16px rgba(0, 0, 0, 0.22);
+  transform: translateY(-2px);
 }
 
 /* Victory */
@@ -1632,5 +1655,13 @@ kbd {
 
   .score-stat {
     grid-column: 1 / -1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overlay-backdrop:not(.hidden),
+  .overlay-backdrop:not(.hidden) > .modal-card,
+  .pressure-timer.timer-urgent {
+    animation: none;
   }
 }
