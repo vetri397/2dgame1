@@ -1393,7 +1393,7 @@ kbd {
 
 .victory-stats {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 12px;
 }
@@ -1419,6 +1419,34 @@ kbd {
   font-size: 1.05rem;
   font-weight: 700;
   color: var(--beige-bright);
+}
+
+.score-stat .stat-val {
+  color: var(--gold-bright);
+}
+
+.performance-rating {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  margin: 4px 0 12px;
+  padding: 9px;
+  background: rgba(230, 180, 80, 0.08);
+  border: 1px solid rgba(230, 180, 80, 0.28);
+  border-radius: 9px;
+}
+
+.performance-rating strong {
+  color: var(--gold-bright);
+  font-family: Georgia, "Palatino Linotype", serif;
+  font-size: 1.05rem;
+}
+
+.score-breakdown {
+  color: var(--beige-dim);
+  font-size: 0.7rem;
+  text-align: center;
 }
 
 .victory-note {
@@ -1594,5 +1622,15 @@ kbd {
 
   .canvas-frame {
     min-height: 320px;
+  }
+}
+
+@media (max-width: 420px) {
+  .victory-stats {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .score-stat {
+    grid-column: 1 / -1;
   }
 }

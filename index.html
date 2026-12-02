@@ -90,6 +90,15 @@
                   <span class="stat-label">FIRING TIME</span>
                   <span class="stat-val" id="victoryTime">00:18</span>
                 </div>
+                <div class="stat-box score-stat">
+                  <span class="stat-label">FINAL SCORE</span>
+                  <span class="stat-val" id="victoryScore">0</span>
+                </div>
+              </div>
+              <div class="performance-rating">
+                <span class="stat-label">PERFORMANCE RATING</span>
+                <strong id="victoryRating">Apprentice Potter</strong>
+                <span id="victoryScoreBreakdown" class="score-breakdown"></span>
               </div>
               <p class="victory-note" id="victoryNote">Clean optical alignment achieved within master par.</p>
               <div class="victory-actions">
@@ -98,14 +107,15 @@
               </div>
             </div>
 
-            <div id="failureOverlay" class="overlay-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="failureTitle">
-              <div class="modal-card failure-card">
-                <div class="victory-kicker">FIRING WINDOW CLOSED</div>
-                <h2 id="failureTitle">The kiln cooled out</h2>
-                <p class="victory-note">The beam did not pass through the aperture before time ran out. Reset the nodes and try again.</p>
-                <div class="victory-actions">
-                  <button id="retryFailedLevelBtn" class="primary-btn">Retry Finale</button>
-                </div>
+          </div>
+
+          <div id="failureOverlay" class="overlay-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="failureTitle">
+            <div class="modal-card failure-card">
+              <div class="victory-kicker">FIRING WINDOW CLOSED</div>
+              <h2 id="failureTitle">The kiln cooled out</h2>
+              <p class="victory-note">The beam did not pass through the aperture before time ran out. Reset the nodes and try again.</p>
+              <div class="victory-actions">
+                <button id="retryFailedLevelBtn" class="primary-btn">Retry Finale</button>
               </div>
             </div>
           </div>

@@ -2543,6 +2543,7 @@
       this.batchElapsed = 0;
       this.batchWon = false;
       this.progress = this.loadProgress();
+      this.scoreRecords = this.loadScoreRecords();
 
       this.dom = this.cacheDom();
       this.bindEvents();
@@ -2622,6 +2623,9 @@
         victoryStars: document.getElementById("victoryStars"),
         victoryOptics: document.getElementById("victoryOptics"),
         victoryTime: document.getElementById("victoryTime"),
+        victoryScore: document.getElementById("victoryScore"),
+        victoryRating: document.getElementById("victoryRating"),
+        victoryScoreBreakdown: document.getElementById("victoryScoreBreakdown"),
         victoryNote: document.getElementById("victoryNote"),
         replayBatchBtn: document.getElementById("replayBatchBtn"),
         nextBatchBtn: document.getElementById("nextBatchBtn"),
@@ -2640,6 +2644,54 @@
       } catch {
         return {};
       }
+    }
+
+    loadScoreRecords() {
+      try {
+        const records = JSON.parse(localStorage.getItem("kgc_score_records") || "{}");
+        return records && typeof records === "object" && !Array.isArray(records) ? records : {};
+      } catch {
+        return {};
+      }
+    }
+
+    calculateLevelScore(alignment, elapsed, level) {
+      const accuracy = Math.max(0, Math.min(100, alignment.accuracy));
+      const accuracyPoints = Math.round(accuracy * 10);
+      const penetrationBonus = alignment.passesAperture ? 500 : 0;
+      const perfectBonus = alignment.passesAperture && alignment.label === "Perfect Alignment" ? 350 : 0;
+      const timeBudget = level.timeLimit || 120;
+      const timeBonus = Math.round(500 * Math.max(0, 1 - Math.min(elapsed, timeBudget) / timeBudget));
+      const score = accuracyPoints + penetrationBonus + perfectBonus + timeBonus;
+      const rating = score >= 2000
+        ? "Master Potter"
+        : score >= 1650
+          ? "Kiln Virtuoso"
+          : score >= 1300
+            ? "Skilled Potter"
+            : "Apprentice Potter";
+      return {
+        score,
+        rating,
+        accuracyPoints,
+        penetrationBonus,
+        perfectBonus,
+        timeBonus
+      };
+    }
+
+    saveLevelScore(levelId, result) {
+      const previous = this.scoreRecords[levelId];
+      const isBest = !previous || result.score > previous.score;
+      if (isBest) {
+        this.scoreRecords[levelId] = {
+          score: result.score,
+          rating: result.rating,
+          time: this.batchElapsed
+        };
+        localStorage.setItem("kgc_score_records", JSON.stringify(this.scoreRecords));
+      }
+      return isBest;
     }
 
     saveProgress(levelId, stars) {
@@ -3441,11 +3493,23 @@
       const lvl = LEVELS[this.levelIndex];
       const used = this.getOpticsUsedCount();
       const stars = used <= lvl.par ? 3 : used <= lvl.par + 2 ? 2 : 1;
+      const scoreResult = this.calculateLevelScore(
+        this.particleBeams.alignment,
+        this.batchElapsed,
+        lvl
+      );
+      const newBest = this.saveLevelScore(lvl.id, scoreResult);
       this.saveProgress(lvl.id, stars);
 
       this.dom.victoryTitle.textContent = `${lvl.title} Complete`;
       this.dom.victoryOptics.textContent = `${used} / ${lvl.par}`;
       this.dom.victoryTime.textContent = formatTime(this.batchElapsed);
+      this.dom.victoryScore.textContent = scoreResult.score.toLocaleString();
+      this.dom.victoryRating.textContent = scoreResult.rating;
+      this.dom.victoryScoreBreakdown.textContent =
+        `Accuracy ${scoreResult.accuracyPoints} · Penetration +${scoreResult.penetrationBonus} · ` +
+        `Perfect +${scoreResult.perfectBonus} · Time +${scoreResult.timeBonus}` +
+        (newBest ? " · NEW PERSONAL BEST" : "");
 
       const starEls = this.dom.victoryStars.querySelectorAll(".star");
       starEls.forEach((el, idx) => {
