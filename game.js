@@ -288,6 +288,7 @@
       this.particleCount = particleCount;
       this.rayCount = 0;
       this.bounds = { leftX: 40, rightX: 760, topY: 40, bottomY: 520 };
+      this.apertureScale = 1;
       this.rays = [];
 
       this.nodeFractions = [
@@ -344,12 +345,19 @@
       this.aperture = {
         x: rightX,
         y: (topY + bottomY) * 0.5,
-        height: (spanY / GRID_ROWS) * 0.56
+        height: (spanY / GRID_ROWS) * 0.56 * this.apertureScale
       };
       this.nodes = this.nodeFractions.map((node) => ({
         x: leftX + node.x * spanX,
         y: topY + node.y * spanY
       }));
+      this.updateRayGeometry();
+    }
+
+    setApertureScale(scale) {
+      this.apertureScale = Math.max(0.25, Math.min(1, scale));
+      const spanY = this.bounds.bottomY - this.bounds.topY;
+      this.aperture.height = (spanY / GRID_ROWS) * 0.56 * this.apertureScale;
       this.updateRayGeometry();
     }
 
@@ -1146,21 +1154,18 @@
     },
     {
       id: 2,
-      title: "Twin Crucibles",
-      subtitle: "Divide one Cobalt reduction beam with a Quartz Splitter.",
-      par: 2,
-      inventory: { mirror: 2, splitter: 1, collimator: 0, mixer: 0 },
-      emitters: [{ x: 0, y: 3, dir: DIR.E, color: 2 }],
-      vessels: [
-        { x: 5, y: 1, color: 2, collimated: false, shape: "teabowl" },
-        { x: 8, y: 5, color: 2, collimated: false, shape: "amphora" }
-      ],
-      bricks: [
-        { x: 3, y: 1 },
-        { x: 3, y: 2 },
-        { x: 6, y: 2 },
-        { x: 6, y: 4 }
-      ],
+      title: "Thermal Gauntlet",
+      subtitle: "The kiln is cracking. Narrow the beam, keep it parallel, and thread all five rays through the shrinking aperture before the firing window closes.",
+      objective: "aperture",
+      rayCount: 5,
+      timeLimit: 60,
+      highPressure: true,
+      apertureScale: 0.76,
+      par: 0,
+      inventory: { mirror: 0, splitter: 0, collimator: 0, mixer: 0 },
+      emitters: [],
+      vessels: [],
+      bricks: [],
       fixedOptics: []
     },
     {
@@ -1390,6 +1395,9 @@
         }
       }
       this.particles.draw(ctx);
+      if (state.highPressure) {
+        this.drawHighPressureEffects(ctx, state.time, state.pressure);
+      }
 
       ctx.restore();
     }
@@ -1507,6 +1515,60 @@
           ctx.arc(px, py, em.size, 0, Math.PI * 2);
           ctx.fill();
         }
+      }
+      ctx.restore();
+    }
+
+    drawHighPressureEffects(ctx, time, pressure) {
+      const x = this.originX;
+      const y = this.originY;
+      const width = this.cellSize * GRID_COLS;
+      const height = this.cellSize * GRID_ROWS;
+      const intensity = Math.max(0, Math.min(1, pressure));
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, width, height);
+      ctx.clip();
+
+      ctx.globalCompositeOperation = "screen";
+      for (let i = 0; i < 3; i++) {
+        const cycle = (time * (34 + i * 7) + i * width * 0.72) % (width * 2);
+        const startX = x - width + cycle;
+        ctx.beginPath();
+        for (let point = 0; point <= 12; point++) {
+          const py = y + (height * point) / 12;
+          const wobble = Math.sin(point * 1.7 + time * 1.8 + i * 2.2) * 17;
+          const kink = point % 2 === 0 ? 5 : -5;
+          const px = startX + wobble + kink;
+          if (point === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.strokeStyle = `rgba(255, ${96 + i * 18}, 57, ${0.22 + intensity * 0.22})`;
+        ctx.lineWidth = 5;
+        ctx.shadowColor = "#ff552e";
+        ctx.shadowBlur = 13;
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(255, 218, 147, ${0.34 + intensity * 0.25})`;
+        ctx.lineWidth = 1.2;
+        ctx.shadowBlur = 0;
+        ctx.stroke();
+      }
+
+      const fogAlpha = 0.015 + intensity * 0.13;
+      ctx.globalCompositeOperation = "source-over";
+      ctx.fillStyle = `rgba(191, 176, 159, ${fogAlpha})`;
+      ctx.fillRect(x, y, width, height);
+      for (let i = 0; i < 4; i++) {
+        const drift = ((time * (8 + i * 2) + i * width * 0.31) % (width + 180)) - 90;
+        const fogX = x + drift;
+        const fogY = y + height * (0.2 + i * 0.19) + Math.sin(time * 0.45 + i) * 26;
+        const radius = Math.max(55, width * (0.17 + i * 0.012));
+        const fog = ctx.createRadialGradient(fogX, fogY, 2, fogX, fogY, radius);
+        fog.addColorStop(0, `rgba(215, 205, 190, ${0.025 + intensity * 0.16})`);
+        fog.addColorStop(0.55, `rgba(180, 174, 166, ${0.018 + intensity * 0.10})`);
+        fog.addColorStop(1, "rgba(180, 174, 166, 0)");
+        ctx.fillStyle = fog;
+        ctx.fillRect(fogX - radius, fogY - radius, radius * 2, radius * 2);
       }
       ctx.restore();
     }
@@ -2327,6 +2389,7 @@
         undoBtn: document.getElementById("undoBtn"),
         clearBtn: document.getElementById("clearBtn"),
         resetBtn: document.getElementById("resetBtn"),
+        pressureTimer: document.getElementById("pressureTimer"),
         codexBtn: document.getElementById("codexBtn"),
         muteBtn: document.getElementById("muteBtn"),
         toolButtons: document.getElementById("toolButtons"),
@@ -2357,6 +2420,8 @@
         hoverSoundToggleBtn: document.getElementById("hoverSoundToggleBtn"),
         testSoundBtn: document.getElementById("testSoundBtn"),
         victoryOverlay: document.getElementById("victoryOverlay"),
+        failureOverlay: document.getElementById("failureOverlay"),
+        retryFailedLevelBtn: document.getElementById("retryFailedLevelBtn"),
         victoryTitle: document.getElementById("victoryTitle"),
         victoryStars: document.getElementById("victoryStars"),
         victoryOptics: document.getElementById("victoryOptics"),
@@ -2410,6 +2475,7 @@
       const lvl = LEVELS[this.levelIndex];
 
       this.particleBeams.setRayCount(lvl.rayCount || 5);
+      this.particleBeams.setApertureScale(lvl.apertureScale || 1);
       this.particleBeams.resetNodes();
       this.grid = Array.from({ length: GRID_ROWS }, () => Array(GRID_COLS).fill(null));
       this.vessels = [];
@@ -2420,6 +2486,7 @@
       this.particleBeams.clearSegmentMotes();
       this.batchElapsed = 0;
       this.batchWon = false;
+      this.lastPressureTime = null;
       this.selectedCell = null;
       this.removeMode = false;
       this.tutorialActive = Boolean(lvl.tutorial);
@@ -2467,6 +2534,7 @@
       this.selectedTool = firstAvail ? firstAvail.type : "mirror";
 
       this.dom.victoryOverlay.classList.add("hidden");
+      this.dom.failureOverlay.classList.add("hidden");
       this.recomputeBeams();
       this.dom.toolDock.classList.toggle("hidden", Boolean(lvl.tutorial));
       this.dom.controlsBanner.classList.toggle("hidden", Boolean(lvl.tutorial));
@@ -2478,6 +2546,7 @@
       this.updateVesselTelemetry();
       this.updateInspector();
       this.updateTutorialUI();
+      this.updatePressureTimerUI();
       if (this.dom) this.updateMenuSummary();
     }
 
@@ -2871,6 +2940,7 @@
       this.dom.codexDoneBtn.addEventListener("click", () => this.dom.codexModal.classList.add("hidden"));
 
       this.dom.replayBatchBtn.addEventListener("click", () => this.loadLevel(this.levelIndex));
+      this.dom.retryFailedLevelBtn.addEventListener("click", () => this.loadLevel(this.levelIndex));
       this.dom.nextBatchBtn.addEventListener("click", () => {
         if (this.levelIndex < LEVELS.length - 1) {
           this.loadLevel(this.levelIndex + 1);
@@ -2921,6 +2991,24 @@
           : alignment.passesAperture
             ? "Aperture clear"
             : "Aperture missed"}`;
+    }
+
+    updatePressureTimerUI() {
+      const timer = this.dom.pressureTimer;
+      const limit = LEVELS[this.levelIndex].timeLimit;
+      const active = Number.isFinite(limit);
+      timer.classList.toggle("hidden", !active);
+      if (!active) {
+        this.lastPressureTime = null;
+        return;
+      }
+      const remaining = Math.max(0, Math.ceil(limit - this.batchElapsed));
+      timer.classList.toggle("timer-urgent", remaining <= 10);
+      if (remaining !== this.lastPressureTime) {
+        timer.textContent = `FIRING ${formatTime(remaining)}`;
+        timer.setAttribute("aria-label", `Time remaining: ${remaining} seconds`);
+        this.lastPressureTime = remaining;
+      }
     }
 
     updateTutorialUI() {
@@ -3023,6 +3111,11 @@
       }
 
       this.updateVessels(dt);
+      const timeLimit = LEVELS[this.levelIndex].timeLimit;
+      if (!this.batchWon && Number.isFinite(timeLimit) && this.batchElapsed >= timeLimit) {
+        this.onBatchFailed();
+      }
+      this.updatePressureTimerUI();
       this.particles.update(dt);
       this.particleBeams.update(
         dt,
@@ -3044,6 +3137,10 @@
         tutorial: Boolean(LEVELS[this.levelIndex].tutorial),
         tutorialActive: this.tutorialActive,
         tutorialStep: this.tutorialStep,
+        highPressure: Boolean(LEVELS[this.levelIndex].highPressure),
+        pressure: LEVELS[this.levelIndex].timeLimit
+          ? Math.min(1, this.batchElapsed / LEVELS[this.levelIndex].timeLimit)
+          : 0,
         time: this.time
       });
 
@@ -3157,6 +3254,11 @@
           this.dom.victoryOverlay.classList.remove("hidden");
         }
       }, 450);
+    }
+
+    onBatchFailed() {
+      this.batchWon = true;
+      this.dom.failureOverlay.classList.remove("hidden");
     }
 
     // =========================================================================

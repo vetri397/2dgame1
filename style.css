@@ -217,6 +217,32 @@ body {
   color: var(--beige-ceramic);
 }
 
+.pressure-timer {
+  padding: 7px 11px;
+  color: #ffe2a6;
+  background: rgba(91, 34, 19, 0.72);
+  border: 1px solid rgba(255, 169, 79, 0.68);
+  border-radius: 999px;
+  box-shadow: 0 0 12px rgba(255, 112, 42, 0.2);
+  font-family: Consolas, ui-monospace, monospace;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.035em;
+  white-space: nowrap;
+}
+
+.pressure-timer.timer-urgent {
+  color: #fff;
+  background: rgba(128, 24, 20, 0.88);
+  border-color: #ff7461;
+  box-shadow: 0 0 16px rgba(255, 64, 48, 0.42);
+  animation: timerPulse 0.8s ease-in-out infinite alternate;
+}
+
+@keyframes timerPulse {
+  to { filter: brightness(1.3); }
+}
+
 .header-actions {
   display: flex;
   align-items: center;
@@ -1274,6 +1300,14 @@ kbd {
   display: flex;
   justify-content: center;
   gap: 12px;
+}
+
+.failure-card {
+  border-color: #d65e42;
+}
+
+.failure-card .victory-kicker {
+  color: #ff9276;
 }
 
 .primary-btn {
