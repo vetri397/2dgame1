@@ -13,6 +13,7 @@
   const DY = [-1, 0, 1, 0];
   const DIR_NAMES = ["North", "East", "South", "West"];
   const ROMAN_NUMERALS = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
+  const COLLIMATOR_NODE_RADIUS = 18;
 
   const OXIDES = {
     1: { id: 1, name: "Ember", hex: "#ff7b24", glow: "rgba(255, 123, 36, 0.55)", bits: [1], temp: "1040°C" },
@@ -345,7 +346,7 @@
 
     hitTestNode(x, y) {
       for (let i = this.nodes.length - 1; i >= 0; i--) {
-        if (Math.hypot(x - this.nodes[i].x, y - this.nodes[i].y) <= 18) return i;
+        if (Math.hypot(x - this.nodes[i].x, y - this.nodes[i].y) <= COLLIMATOR_NODE_RADIUS + 6) return i;
       }
       return -1;
     }
@@ -355,13 +356,21 @@
       if (!this.nodeFractions[index]) return;
       const spanX = rightX - leftX;
       const spanY = bottomY - topY;
+      const clampedX = Math.max(
+        leftX + COLLIMATOR_NODE_RADIUS,
+        Math.min(rightX - COLLIMATOR_NODE_RADIUS, x)
+      );
+      const clampedY = Math.max(
+        topY + COLLIMATOR_NODE_RADIUS,
+        Math.min(bottomY - COLLIMATOR_NODE_RADIUS, y)
+      );
       this.nodeFractions[index] = {
-        x: Math.max(0.08, Math.min(0.48, (x - leftX) / spanX)),
-        y: Math.max(0.08, Math.min(0.92, (y - topY) / spanY))
+        x: (clampedX - leftX) / spanX,
+        y: (clampedY - topY) / spanY
       };
       this.nodes[index] = {
-        x: leftX + this.nodeFractions[index].x * spanX,
-        y: topY + this.nodeFractions[index].y * spanY
+        x: clampedX,
+        y: clampedY
       };
       this.updateRayGeometry();
     }
@@ -693,21 +702,33 @@
       ctx.restore();
     }
 
-    drawCollimatorNodes(ctx, selectedNode) {
+    drawCollimatorNodes(ctx, selectedNode, time) {
       if (this.nodes.length < 2) return;
       ctx.save();
       for (let i = 0; i < this.nodes.length; i++) {
         const node = this.nodes[i];
         const selected = i === selectedNode;
-        ctx.fillStyle = selected ? "rgba(255, 230, 160, 0.24)" : "rgba(31, 18, 12, 0.92)";
+        const pulse = 0.72 + 0.28 * Math.sin(time * 5);
+        ctx.save();
+        ctx.shadowColor = selected ? "#fff0a8" : "#e2ad55";
+        ctx.shadowBlur = selected ? 15 * pulse : 5;
+        ctx.fillStyle = selected ? "rgba(255, 230, 160, 0.36)" : "rgba(31, 18, 12, 0.94)";
         ctx.strokeStyle = selected ? "#fff0b0" : "#e2ad55";
         ctx.lineWidth = selected ? 3 : 2;
         ctx.beginPath();
-        ctx.arc(node.x, node.y, selected ? 13 : 11, 0, Math.PI * 2);
+        ctx.arc(node.x, node.y, selected ? COLLIMATOR_NODE_RADIUS : COLLIMATOR_NODE_RADIUS - 3, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+        if (selected) {
+          ctx.strokeStyle = `rgba(255, 240, 176, ${0.45 * pulse})`;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, COLLIMATOR_NODE_RADIUS + 5, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
         ctx.fillStyle = "#fff4d2";
-        ctx.font = "700 11px sans-serif";
+        ctx.font = `700 ${selected ? 13 : 11}px sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(String.fromCharCode(65 + i), node.x, node.y);
@@ -1165,7 +1186,7 @@
       this.drawHoverGhost(ctx, state);
       if (this.particleBeams) {
         this.particleBeams.drawSegmentParticles(ctx);
-        this.particleBeams.drawCollimatorNodes(ctx, state.selectedControlNode);
+        this.particleBeams.drawCollimatorNodes(ctx, state.selectedControlNode, state.time);
       }
       this.particles.draw(ctx);
 
@@ -2051,6 +2072,7 @@
       this.selectedCell = null;
       this.dragState = null;
       this.controlNodeDrag = null;
+      this.controlNodeKeys = new Set();
       this.selectedControlNode = 0;
       this.undoStack = [];
 
@@ -2369,7 +2391,12 @@
         const controlNode = this.particleBeams.hitTestNode(pointerX, pointerY);
         if (controlNode !== -1) {
           this.selectedControlNode = controlNode;
-          this.controlNodeDrag = controlNode;
+          const node = this.particleBeams.nodes[controlNode];
+          this.controlNodeDrag = {
+            index: controlNode,
+            offsetX: node.x - pointerX,
+            offsetY: node.y - pointerY
+          };
           this.canvas.style.cursor = "grabbing";
           this.canvas.focus({ preventScroll: true });
           this.canvas.setPointerCapture(e.pointerId);
@@ -2418,9 +2445,9 @@
         if (this.controlNodeDrag !== null) {
           this.canvas.style.cursor = "grabbing";
           this.particleBeams.moveNodeTo(
-            this.controlNodeDrag,
-            e.clientX - rect.left,
-            e.clientY - rect.top
+            this.controlNodeDrag.index,
+            e.clientX - rect.left + this.controlNodeDrag.offsetX,
+            e.clientY - rect.top + this.controlNodeDrag.offsetY
           );
           this.updateAlignmentUI();
           this.updateInspector();
@@ -2490,17 +2517,8 @@
         if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
         const k = e.key.toLowerCase();
 
-        if (document.activeElement === this.canvas && k.startsWith("arrow")) {
-          const step = e.shiftKey ? 24 : 8;
-          const moves = {
-            arrowup: [0, -step],
-            arrowdown: [0, step],
-            arrowleft: [-step, 0],
-            arrowright: [step, 0]
-          };
-          const [dx, dy] = moves[k];
-          this.particleBeams.moveNodeBy(this.selectedControlNode, dx, dy);
-          this.updateAlignmentUI();
+        if (document.activeElement === this.canvas && ["arrowup", "arrowdown", "arrowleft", "arrowright", "w", "a", "s", "d"].includes(k)) {
+          this.controlNodeKeys.add(k);
           e.preventDefault();
         } else if (document.activeElement === this.canvas && (k === "[" || k === "]")) {
           this.selectedControlNode = k === "[" ? 0 : 1;
@@ -2528,6 +2546,12 @@
           this.renderToolDock();
         }
       });
+
+      window.addEventListener("keyup", (e) => {
+        this.controlNodeKeys.delete(e.key.toLowerCase());
+      });
+      window.addEventListener("blur", () => this.controlNodeKeys.clear());
+      this.canvas.addEventListener("blur", () => this.controlNodeKeys.clear());
 
       // Header & Modal Buttons
       this.dom.menuBtn.addEventListener("click", () => this.showMainMenu());
@@ -2663,6 +2687,24 @@
       this.renderToolDock();
     }
 
+    updateControlNodeKeyboard(dt) {
+      if (this.batchWon || document.activeElement !== this.canvas || this.controlNodeKeys.size === 0) return;
+      const dx =
+        Number(this.controlNodeKeys.has("arrowright") || this.controlNodeKeys.has("d")) -
+        Number(this.controlNodeKeys.has("arrowleft") || this.controlNodeKeys.has("a"));
+      const dy =
+        Number(this.controlNodeKeys.has("arrowdown") || this.controlNodeKeys.has("s")) -
+        Number(this.controlNodeKeys.has("arrowup") || this.controlNodeKeys.has("w"));
+      if (dx === 0 && dy === 0) return;
+      const distance = 220 * dt / Math.hypot(dx, dy);
+      this.particleBeams.moveNodeBy(
+        this.selectedControlNode,
+        dx * distance,
+        dy * distance
+      );
+      this.updateAlignmentUI();
+    }
+
     // =========================================================================
     // 10. SIMULATION LOOP & VITRIFICATION
     // =========================================================================
@@ -2670,6 +2712,7 @@
       const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
       this.lastFrameTime = now;
       this.time += dt;
+      this.updateControlNodeKeyboard(dt);
 
       if (!this.batchWon && this.dom.mainMenuOverlay.classList.contains("hidden")) {
         this.batchElapsed += dt;
