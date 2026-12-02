@@ -880,6 +880,61 @@
       ctx.restore();
     }
 
+    drawTutorialGuidance(ctx, step, selectedNode, time) {
+      if (step < 0 || step > 2 || this.nodes.length < 2) return;
+      const pulse = 0.72 + 0.28 * Math.sin(time * 4.5);
+      ctx.save();
+      ctx.lineWidth = 2.5;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = `rgba(255, 225, 151, ${0.72 * pulse})`;
+      ctx.fillStyle = `rgba(255, 225, 151, ${0.85 * pulse})`;
+      ctx.shadowColor = "#ffc45e";
+      ctx.shadowBlur = 12;
+
+      const arrow = (fromX, fromY, toX, toY) => {
+        const angle = Math.atan2(toY - fromY, toX - fromX);
+        ctx.beginPath();
+        ctx.moveTo(fromX, fromY);
+        ctx.lineTo(toX, toY);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(toX, toY);
+        ctx.lineTo(toX - 9 * Math.cos(angle - 0.48), toY - 9 * Math.sin(angle - 0.48));
+        ctx.lineTo(toX - 9 * Math.cos(angle + 0.48), toY - 9 * Math.sin(angle + 0.48));
+        ctx.closePath();
+        ctx.fill();
+      };
+
+      if (step === 0) {
+        for (const node of this.nodes) {
+          ctx.setLineDash([4, 5]);
+          arrow(node.x, node.y - 42, node.x, node.y - 15);
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, COLLIMATOR_NODE_RADIUS + 8 + pulse * 3, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      } else if (step === 1) {
+        const node = this.nodes[selectedNode] || this.nodes[0];
+        arrow(node.x, node.y - 48, node.x, node.y - 17);
+      } else {
+        const { x: targetX, y: targetY, height } = this.aperture;
+        const beamCenterY = (this.nodes[0].y + this.nodes[1].y) * 0.5;
+        ctx.setLineDash([5, 6]);
+        ctx.beginPath();
+        ctx.moveTo(Math.max(this.bounds.leftX + 30, targetX - 92), beamCenterY);
+        ctx.lineTo(targetX - 18, targetY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(targetX, targetY, height * 0.5 + 9 + pulse * 3, 0, Math.PI * 2);
+        ctx.stroke();
+        arrow(targetX - 24, targetY - height * 0.5 - 22, targetX - 5, targetY - height * 0.5 - 4);
+      }
+      ctx.restore();
+    }
+
     drawSegmentParticles(ctx) {
       if (this.segmentMotes.length === 0) return;
       ctx.save();
@@ -1330,6 +1385,9 @@
       if (this.particleBeams) {
         this.particleBeams.drawSegmentParticles(ctx);
         this.particleBeams.drawCollimatorNodes(ctx, state.selectedControlNode, state.time);
+        if (state.tutorialActive) {
+          this.particleBeams.drawTutorialGuidance(ctx, state.tutorialStep, state.selectedControlNode, state.time);
+        }
       }
       this.particles.draw(ctx);
 
@@ -2218,6 +2276,8 @@
       this.controlNodeDrag = null;
       this.controlNodeKeys = new Set();
       this.selectedControlNode = 0;
+      this.tutorialStep = -1;
+      this.tutorialActive = false;
       this.undoStack = [];
 
       this.beamResult = { segments: [], vesselHits: new Map(), activeNodes: new Set(), mixerEmitted: new Map() };
@@ -2252,6 +2312,12 @@
         toolDock: document.getElementById("toolDock"),
         controlsBanner: document.getElementById("controlsBanner"),
         tutorialControls: document.getElementById("tutorialControls"),
+        tutorialGuide: document.getElementById("tutorialGuide"),
+        tutorialStepCount: document.getElementById("tutorialStepCount"),
+        tutorialGuideTitle: document.getElementById("tutorialGuideTitle"),
+        tutorialGuideText: document.getElementById("tutorialGuideText"),
+        tutorialProgressFill: document.getElementById("tutorialProgressFill"),
+        skipTutorialBtn: document.getElementById("skipTutorialBtn"),
         vesselPanel: document.getElementById("vesselPanel"),
         chemistryPanel: document.getElementById("chemistryPanel"),
         prevLevelBtn: document.getElementById("prevLevelBtn"),
@@ -2356,6 +2422,9 @@
       this.batchWon = false;
       this.selectedCell = null;
       this.removeMode = false;
+      this.tutorialActive = Boolean(lvl.tutorial);
+      this.tutorialStep = this.tutorialActive ? 0 : -1;
+      this.selectedControlNode = 0;
 
       for (const b of lvl.bricks) {
         this.grid[b.y][b.x] = { kind: "brick", locked: true };
@@ -2408,6 +2477,7 @@
       this.updateHeaderUI();
       this.updateVesselTelemetry();
       this.updateInspector();
+      this.updateTutorialUI();
       if (this.dom) this.updateMenuSummary();
     }
 
@@ -2558,7 +2628,7 @@
         const pointerY = e.clientY - rect.top;
         const controlNode = this.particleBeams.hitTestNode(pointerX, pointerY);
         if (controlNode !== -1) {
-          this.selectedControlNode = controlNode;
+          this.selectControlNode(controlNode);
           const node = this.particleBeams.nodes[controlNode];
           this.controlNodeDrag = {
             index: controlNode,
@@ -2618,6 +2688,7 @@
             e.clientY - rect.top + this.controlNodeDrag.offsetY
           );
           this.updateAlignmentUI();
+          this.updateTutorialFromBeam();
           this.updateInspector();
           return;
         }
@@ -2689,7 +2760,7 @@
           this.controlNodeKeys.add(k);
           e.preventDefault();
         } else if (document.activeElement === this.canvas && (k === "[" || k === "]")) {
-          this.selectedControlNode = k === "[" ? 0 : 1;
+          this.selectControlNode(k === "[" ? 0 : 1);
           e.preventDefault();
         } else if (k === "1" || k === "2" || k === "3" || k === "4") {
           const idx = Number(k) - 1;
@@ -2807,6 +2878,10 @@
           this.openFolioModal();
         }
       });
+      this.dom.skipTutorialBtn.addEventListener("click", () => {
+        this.tutorialActive = false;
+        this.updateTutorialUI();
+      });
     }
 
     handleRotateShortcut() {
@@ -2848,6 +2923,62 @@
             : "Aperture missed"}`;
     }
 
+    updateTutorialUI() {
+      const guide = this.dom.tutorialGuide;
+      if (!guide) return;
+      const stepContent = [
+        {
+          count: "STEP 1 OF 3",
+          title: "Select a collimator node",
+          text: "Click or drag node A or B to select it. The selected node will glow."
+        },
+        {
+          count: "STEP 2 OF 3",
+          title: "Narrow the beam",
+          text: "Drag the selected node toward the other one. Bringing them closer narrows the beam."
+        },
+        {
+          count: "STEP 3 OF 3",
+          title: "Aim through the aperture",
+          text: "Move the nodes together up or down to center the narrowed beam in the target opening."
+        },
+        {
+          count: "GUIDE COMPLETE",
+          title: "Beam aligned!",
+          text: "The parallel beam passed cleanly through the aperture."
+        }
+      ];
+      const visible = this.tutorialActive && this.levelIndex === 0 && this.tutorialStep >= 0;
+      guide.classList.toggle("hidden", !visible);
+      if (!visible) return;
+      const content = stepContent[Math.min(this.tutorialStep, stepContent.length - 1)];
+      this.dom.tutorialStepCount.textContent = content.count;
+      this.dom.tutorialGuideTitle.textContent = content.title;
+      this.dom.tutorialGuideText.textContent = content.text;
+      this.dom.tutorialProgressFill.style.width = `${Math.min(100, this.tutorialStep / 3 * 100)}%`;
+      this.dom.skipTutorialBtn.classList.toggle("hidden", this.tutorialStep === 3);
+    }
+
+    advanceTutorial(step) {
+      if (!this.tutorialActive || step <= this.tutorialStep) return;
+      this.tutorialStep = Math.min(3, step);
+      this.updateTutorialUI();
+    }
+
+    updateTutorialFromBeam() {
+      if (!this.tutorialActive || this.tutorialStep < 1) return;
+      if (this.particleBeams.alignment.passesAperture) {
+        this.advanceTutorial(3);
+      } else if (this.particleBeams.alignment.beamWidth <= this.particleBeams.alignment.apertureHeight * 1.5) {
+        this.advanceTutorial(2);
+      }
+    }
+
+    selectControlNode(index) {
+      this.selectedControlNode = index;
+      if (this.tutorialStep === 0) this.advanceTutorial(1);
+    }
+
     selectTool(type) {
       this.removeMode = false;
       this.selectedTool = type;
@@ -2875,6 +3006,7 @@
         dy * distance
       );
       this.updateAlignmentUI();
+      this.updateTutorialFromBeam();
     }
 
     // =========================================================================
@@ -2910,6 +3042,8 @@
         removeMode: this.removeMode,
         selectedControlNode: this.selectedControlNode,
         tutorial: Boolean(LEVELS[this.levelIndex].tutorial),
+        tutorialActive: this.tutorialActive,
+        tutorialStep: this.tutorialStep,
         time: this.time
       });
 
@@ -2991,6 +3125,7 @@
 
     onBatchComplete() {
       this.batchWon = true;
+      this.advanceTutorial(3);
       this.audio.playVictory();
       const lvl = LEVELS[this.levelIndex];
       const used = this.getOpticsUsedCount();

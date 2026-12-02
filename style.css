@@ -314,6 +314,82 @@ button {
   outline-offset: -4px;
 }
 
+.tutorial-guide {
+  position: absolute;
+  z-index: 5;
+  top: 16px;
+  left: 16px;
+  width: min(290px, calc(100% - 32px));
+  padding: 13px 15px 12px;
+  color: var(--beige-bright);
+  background: linear-gradient(145deg, rgba(38, 22, 14, 0.96), rgba(20, 12, 9, 0.94));
+  border: 1px solid rgba(240, 201, 135, 0.62);
+  border-radius: var(--radius-md);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.42), 0 0 18px rgba(240, 166, 64, 0.12);
+}
+
+.tutorial-guide-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tutorial-step-count {
+  color: var(--gold-bright);
+  font-size: 0.67rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+
+.tutorial-skip-btn {
+  padding: 4px 8px;
+  color: var(--beige);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(240, 201, 135, 0.32);
+  border-radius: 5px;
+  font: inherit;
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+
+.tutorial-skip-btn:hover,
+.tutorial-skip-btn:focus-visible {
+  color: #fff;
+  border-color: var(--gold-bright);
+  outline: none;
+}
+
+.tutorial-guide h2 {
+  margin: 8px 0 4px;
+  color: #fff0c8;
+  font-family: var(--font-display);
+  font-size: 1rem;
+}
+
+.tutorial-guide p {
+  margin: 0;
+  color: rgba(255, 239, 211, 0.82);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.tutorial-guide-progress {
+  height: 3px;
+  margin-top: 11px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+}
+
+.tutorial-guide-progress span {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: linear-gradient(90deg, #d79a4c, #ffe5a0);
+  transition: width 180ms ease;
+}
+
 /* Tool Dock */
 .tool-dock {
   display: flex;

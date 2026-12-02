@@ -57,6 +57,18 @@
         <div class="canvas-frame" id="canvasFrame">
           <canvas id="kilnCanvas" tabindex="0" aria-label="Kiln-Glaze Collimator Interactive Board. Drag the A and B beam nodes to aim and narrow the parallel rays. Focus the board to move the selected node with arrow keys; use left and right brackets to select a node."></canvas>
 
+          <section id="tutorialGuide" class="tutorial-guide hidden" aria-live="polite" aria-labelledby="tutorialGuideTitle">
+            <div class="tutorial-guide-top">
+              <span id="tutorialStepCount" class="tutorial-step-count">STEP 1 OF 3</span>
+              <button id="skipTutorialBtn" class="tutorial-skip-btn" type="button">Skip guide</button>
+            </div>
+            <h2 id="tutorialGuideTitle">Select a collimator node</h2>
+            <p id="tutorialGuideText">Click or drag node A or B to select it. The selected node will glow.</p>
+            <div class="tutorial-guide-progress" aria-hidden="true">
+              <span id="tutorialProgressFill"></span>
+            </div>
+          </section>
+
           <!-- Victory Overlay -->
           <div id="victoryOverlay" class="overlay-backdrop hidden">
             <div class="modal-card victory-card">
