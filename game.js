@@ -749,8 +749,8 @@
       const apertureHeight = this.aperture.height;
       const apertureTop = this.aperture.y - apertureHeight * 0.5;
       const apertureBottom = this.aperture.y + apertureHeight * 0.5;
-      const beamTop = apertureRayYs.length ? Math.min(...apertureRayYs) - rayRadius : Infinity;
-      const beamBottom = apertureRayYs.length ? Math.max(...apertureRayYs) + rayRadius : -Infinity;
+      const beamTop = targetY - beamWidth * 0.5;
+      const beamBottom = targetY + beamWidth * 0.5;
       const parallelScore = Math.max(0, 1 - parallelismError / 5);
       const angleScore = Math.max(0, 1 - (Math.abs(directionAngle) * 180 / Math.PI) / 10);
       const centerScore = Math.max(0, 1 - targetOffset / (apertureHeight * 1.5));
@@ -999,13 +999,13 @@
         }
       }
 
-      const apertureColor = this.alignment.passesAperture ? "#67e6a3" : "#ff554f";
+      const apertureColor = this.alignment.label !== "Poor Alignment" ? "#67e6a3" : "#ff554f";
       const aperturePulse = 0.82 + 0.18 * Math.sin(time * 5);
       const apertureTop = targetY - apertureHeight * 0.5;
       const apertureBottom = targetY + apertureHeight * 0.5;
       ctx.save();
       ctx.shadowColor = apertureColor;
-      ctx.shadowBlur = this.alignment.passesAperture ? 22 : 14;
+      ctx.shadowBlur = this.alignment.label !== "Poor Alignment" ? 22 : 14;
       ctx.fillStyle = "#26160f";
       ctx.strokeStyle = apertureColor;
       ctx.lineWidth = 2;
@@ -1014,7 +1014,7 @@
       ctx.rect(targetX - 3, apertureTop, 6, apertureHeight);
       ctx.fill("evenodd");
       ctx.strokeRect(targetX - 7, apertureTop - 8, 14, apertureHeight + 16);
-      ctx.fillStyle = this.alignment.passesAperture
+      ctx.fillStyle = this.alignment.label !== "Poor Alignment"
         ? `rgba(103, 230, 163, ${0.22 * aperturePulse})`
         : `rgba(255, 85, 79, ${0.2 * aperturePulse})`;
       ctx.fillRect(targetX - 2, apertureTop, 4, apertureHeight);
@@ -3323,6 +3323,11 @@
         : alignment.crackWarning
           ? "Crack warning · move clear"
           : null;
+      const apertureStatus = this.isAlignmentSuccessful(alignment)
+        ? "Aperture clear"
+        : alignment.passesAperture
+          ? "Aperture fit, but alignment is too poor"
+          : "Aperture missed";
       this.dom.alignmentDetails.textContent =
         `${this.particleBeams.rays.length} parallel rays · ` +
         `${alignment.raysThrough}/${alignment.rayCount} through aperture · ` +
@@ -3331,9 +3336,7 @@
         `${alignment.beamWidth.toFixed(0)} / ${alignment.apertureHeight.toFixed(0)} px · ` +
         `${crackStatus || (alignment.obstacleCollisions
           ? `${alignment.obstacleCollisions} kiln obstacle hit${alignment.obstacleCollisions === 1 ? "" : "s"}`
-          : alignment.passesAperture
-            ? "Aperture clear"
-            : "Aperture missed")}`;
+          : apertureStatus)}`;
     }
 
     isAlignmentSuccessful(alignment) {
@@ -3402,9 +3405,10 @@
 
     updateTutorialFromBeam() {
       if (!this.tutorialActive || this.tutorialStep < 1) return;
-      if (this.particleBeams.alignment.passesAperture) {
+      const alignment = this.particleBeams.alignment;
+      if (this.isAlignmentSuccessful(alignment)) {
         this.advanceTutorial(3);
-      } else if (this.particleBeams.alignment.beamWidth <= this.particleBeams.alignment.apertureHeight * 1.5) {
+      } else if (alignment.beamWidth <= alignment.apertureHeight * 1.5) {
         this.advanceTutorial(2);
       }
     }
