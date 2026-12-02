@@ -1522,6 +1522,17 @@ kbd {
   background: #2b1911;
 }
 
+.folio-item:disabled {
+  color: var(--beige-muted);
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+
+.folio-item:disabled:hover {
+  border-color: var(--kiln-border);
+  background: #170d09;
+}
+
 .folio-item.current {
   border-color: var(--orange-glow);
   background: #361c11;
@@ -1542,6 +1553,23 @@ kbd {
 .folio-item-sub {
   font-size: 0.74rem;
   color: var(--beige-muted);
+}
+
+.folio-hint {
+  margin-top: 5px;
+  color: var(--beige-muted);
+  font-size: 0.78rem;
+}
+
+.folio-item-status {
+  color: var(--beige-muted);
+  font-size: 0.88rem;
+  letter-spacing: 2px;
+  white-space: nowrap;
+}
+
+.folio-item:not(:disabled) .folio-item-status {
+  color: var(--gold-bright);
 }
 
 .folio-stars {

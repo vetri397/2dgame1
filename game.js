@@ -2582,6 +2582,7 @@
       this.batchWon = false;
       this.progress = this.loadProgress();
       this.scoreRecords = this.loadScoreRecords();
+      this.unlockedLevel = this.loadUnlockedLevel();
 
       this.dom = this.cacheDom();
       this.bindEvents();
@@ -2698,6 +2699,30 @@
       }
     }
 
+    loadUnlockedLevel() {
+      const saved = Number.parseInt(localStorage.getItem("kgc_unlocked_level") || "1", 10);
+      const completedLevels = Object.keys(this.progress)
+        .map(Number)
+        .filter((levelId) => Number.isInteger(levelId) && this.progress[levelId] > 0);
+      const progressUnlock = completedLevels.length ? Math.max(...completedLevels) + 1 : 1;
+      return Math.max(1, Math.min(LEVELS.length, Math.max(
+        Number.isFinite(saved) ? saved : 1,
+        progressUnlock
+      )));
+    }
+
+    isLevelUnlocked(index) {
+      return index >= 0 && index < this.unlockedLevel;
+    }
+
+    unlockNextLevel(completedLevelId) {
+      const nextUnlocked = Math.min(LEVELS.length, completedLevelId + 1);
+      if (nextUnlocked <= this.unlockedLevel) return;
+      this.unlockedLevel = nextUnlocked;
+      localStorage.setItem("kgc_unlocked_level", String(this.unlockedLevel));
+      this.updateHeaderUI();
+    }
+
     calculateLevelScore(alignment, elapsed, level) {
       const accuracy = Math.max(0, Math.min(100, alignment.accuracy));
       const accuracyPoints = Math.round(accuracy * 10);
@@ -2762,7 +2787,8 @@
     }
 
     loadLevel(index) {
-      this.levelIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
+      const requestedIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
+      this.levelIndex = Math.min(requestedIndex, this.unlockedLevel - 1);
       const lvl = LEVELS[this.levelIndex];
 
       this.particleBeams.setRayCount(lvl.rayCount || 5);
@@ -3597,6 +3623,7 @@
       );
       const newBest = this.saveLevelScore(lvl.id, scoreResult);
       this.saveProgress(lvl.id, stars);
+      this.unlockNextLevel(lvl.id);
 
       this.dom.victoryTitle.textContent = `${lvl.title} Complete`;
       this.dom.victoryOptics.textContent = `${used} / ${lvl.par}`;
@@ -3667,7 +3694,7 @@
       this.dom.vesselPanel.classList.toggle("hidden", apertureChallenge);
       this.dom.chemistryPanel.classList.toggle("hidden", apertureChallenge);
       this.dom.prevLevelBtn.disabled = this.levelIndex === 0;
-      this.dom.nextLevelBtn.disabled = this.levelIndex === LEVELS.length - 1;
+      this.dom.nextLevelBtn.disabled = !this.isLevelUnlocked(this.levelIndex + 1);
       this.dom.undoBtn.disabled = this.undoStack.length === 0;
       this.updateOpticsCountUI();
     }
@@ -3903,8 +3930,14 @@
       grid.innerHTML = "";
       LEVELS.forEach((lvl, idx) => {
         const earned = this.progress[lvl.id] || 0;
+        const unlocked = this.isLevelUnlocked(idx);
+        const bestScore = this.scoreRecords[lvl.id]?.score;
         const btn = document.createElement("button");
-        btn.className = `folio-item ${idx === this.levelIndex ? "current" : ""}`;
+        btn.className = `folio-item ${idx === this.levelIndex ? "current" : ""}${unlocked ? "" : " locked"}`;
+        btn.disabled = !unlocked;
+        btn.setAttribute("aria-label", unlocked
+          ? `Level ${idx + 1}: ${lvl.title}${Number.isFinite(bestScore) ? `, best score ${bestScore}` : ", no score yet"}`
+          : `Level ${idx + 1}: ${lvl.title}, locked. Complete the previous level to unlock.`);
         const starsHtml = [1, 2, 3]
           .map((n) => `<span class="${n <= earned ? "on" : ""}">★</span>`)
           .join("");
@@ -3913,11 +3946,14 @@
           <div>
             <div class="folio-item-num">BATCH ${ROMAN_NUMERALS[idx] || lvl.id} · PAR ${lvl.par}</div>
             <div class="folio-item-name">${lvl.title}</div>
-            <div class="folio-item-sub">${lvl.vessels.length} Vessel${lvl.vessels.length > 1 ? "s" : ""}</div>
+            <div class="folio-item-sub">${unlocked
+              ? `Unlocked · Best: ${Number.isFinite(bestScore) ? bestScore.toLocaleString() : "—"}`
+              : "Locked · Complete the previous batch"}</div>
           </div>
-          <div class="folio-stars">${starsHtml}</div>
+          <div class="folio-item-status">${unlocked ? starsHtml : "🔒"}</div>
         `;
         btn.addEventListener("click", () => {
+          if (!this.isLevelUnlocked(idx)) return;
           this.dom.folioModal.classList.add("hidden");
           this.hideMainMenu();
           this.loadLevel(idx);
