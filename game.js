@@ -389,6 +389,8 @@
       const nodeDeltaY = this.nodes[1].y - this.nodes[0].y;
       const halfWidth = Math.max(7, Math.abs(nodeDeltaX * normalX + nodeDeltaY * normalY) * 0.5);
       const directionAngle = Math.atan2(dy, dx);
+      const apertureRayYs = [];
+      const rayRadius = 2.1;
 
       for (const ray of this.rays) {
         ray.dx = dx;
@@ -406,15 +408,27 @@
           maxT = Math.min(maxT, Math.max(a, b));
           return minT <= maxT;
         };
+        const apertureT = Math.abs(dx) < 1e-6
+          ? Infinity
+          : (this.aperture.x - px) / dx;
+        ray.apertureHit = dx > 0 && apertureT >= 0;
         if (
           !clipAxis(px, dx, leftX, rightX) ||
           !clipAxis(py, dy, topY, bottomY) ||
           !Number.isFinite(minT) ||
           !Number.isFinite(maxT)
         ) {
+          ray.apertureHit = false;
           ray.start = ray.end = { x: px, y: py };
           ray.length = 0;
           continue;
+        }
+        ray.apertureHit =
+          ray.apertureHit &&
+          apertureT >= minT &&
+          apertureT <= maxT;
+        if (ray.apertureHit) {
+          apertureRayYs.push(py + dy * apertureT);
         }
         ray.start = { x: px + dx * minT, y: py + dy * minT };
         ray.end = { x: px + dx * maxT, y: py + dy * maxT };
@@ -439,16 +453,21 @@
         ? Infinity
         : center.y + ((rightX - center.x) * dy) / dx;
       const targetOffset = Math.abs(targetY - this.aperture.y);
-      const beamWidth = (2 * halfWidth) / Math.max(Math.abs(dx), 1e-4);
+      const beamWidth = (2 * halfWidth) / Math.max(Math.abs(dx), 1e-4) + rayRadius * 2;
       const apertureHeight = this.aperture.height;
+      const apertureTop = this.aperture.y - apertureHeight * 0.5;
+      const apertureBottom = this.aperture.y + apertureHeight * 0.5;
+      const beamTop = apertureRayYs.length ? Math.min(...apertureRayYs) - rayRadius : Infinity;
+      const beamBottom = apertureRayYs.length ? Math.max(...apertureRayYs) + rayRadius : -Infinity;
       const parallelScore = Math.max(0, 1 - parallelismError / 5);
       const angleScore = Math.max(0, 1 - (Math.abs(directionAngle) * 180 / Math.PI) / 10);
       const centerScore = Math.max(0, 1 - targetOffset / (apertureHeight * 1.5));
       const widthScore = Math.min(1, apertureHeight / beamWidth);
       const accuracy = Math.round(parallelScore * angleScore * centerScore * widthScore * 100);
       const passesAperture =
-        Number.isFinite(targetY) &&
-        targetOffset + beamWidth * 0.5 <= apertureHeight * 0.5;
+        apertureRayYs.length === this.rays.length &&
+        beamTop >= apertureTop &&
+        beamBottom <= apertureBottom;
 
       this.alignment = {
         accuracy,
@@ -457,6 +476,8 @@
         targetOffset,
         beamWidth,
         apertureHeight,
+        raysThrough: apertureRayYs.length,
+        rayCount: this.rays.length,
         passesAperture,
         label: passesAperture && accuracy >= 90
           ? "Perfect Alignment"
@@ -535,24 +556,6 @@
     drawGoldenRays(ctx, time) {
       ctx.save();
       const { x: targetX, y: targetY, height: apertureHeight } = this.aperture;
-      const apertureColor = this.alignment.passesAperture ? "#67e6a3" : "#e6b964";
-      ctx.fillStyle = "rgba(24, 15, 10, 0.96)";
-      ctx.strokeStyle = apertureColor;
-      ctx.lineWidth = 2;
-      ctx.fillRect(targetX - 7, targetY - apertureHeight * 0.5 - 8, 14, apertureHeight + 16);
-      ctx.strokeRect(targetX - 7, targetY - apertureHeight * 0.5 - 8, 14, apertureHeight + 16);
-      ctx.fillStyle = this.alignment.passesAperture
-        ? "rgba(103, 230, 163, 0.25)"
-        : "rgba(255, 215, 120, 0.25)";
-      ctx.fillRect(targetX - 3, targetY - apertureHeight * 0.5, 6, apertureHeight);
-      ctx.strokeStyle = apertureColor;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(targetX - 8, targetY - apertureHeight * 0.5);
-      ctx.lineTo(targetX + 8, targetY - apertureHeight * 0.5);
-      ctx.moveTo(targetX - 8, targetY + apertureHeight * 0.5);
-      ctx.lineTo(targetX + 8, targetY + apertureHeight * 0.5);
-      ctx.stroke();
 
       for (const ray of this.rays) {
         if (!ray.length) continue;
@@ -659,6 +662,33 @@
           ctx.fill();
         }
       }
+
+      const apertureColor = this.alignment.passesAperture ? "#67e6a3" : "#ff554f";
+      const aperturePulse = 0.82 + 0.18 * Math.sin(time * 5);
+      const apertureTop = targetY - apertureHeight * 0.5;
+      const apertureBottom = targetY + apertureHeight * 0.5;
+      ctx.save();
+      ctx.shadowColor = apertureColor;
+      ctx.shadowBlur = this.alignment.passesAperture ? 22 : 14;
+      ctx.fillStyle = "#26160f";
+      ctx.strokeStyle = apertureColor;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.rect(targetX - 7, apertureTop - 8, 14, apertureHeight + 16);
+      ctx.rect(targetX - 3, apertureTop, 6, apertureHeight);
+      ctx.fill("evenodd");
+      ctx.strokeRect(targetX - 7, apertureTop - 8, 14, apertureHeight + 16);
+      ctx.fillStyle = this.alignment.passesAperture
+        ? `rgba(103, 230, 163, ${0.22 * aperturePulse})`
+        : `rgba(255, 85, 79, ${0.2 * aperturePulse})`;
+      ctx.fillRect(targetX - 2, apertureTop, 4, apertureHeight);
+      ctx.beginPath();
+      ctx.moveTo(targetX - 8, apertureTop);
+      ctx.lineTo(targetX + 8, apertureTop);
+      ctx.moveTo(targetX - 8, apertureBottom);
+      ctx.lineTo(targetX + 8, apertureBottom);
+      ctx.stroke();
+      ctx.restore();
 
       ctx.restore();
     }
@@ -2615,6 +2645,7 @@
       this.dom.alignmentMeterFill.style.width = `${alignment.accuracy}%`;
       this.dom.alignmentDetails.textContent =
         `${this.particleBeams.rays.length} parallel rays · ` +
+        `${alignment.raysThrough}/${alignment.rayCount} through aperture · ` +
         `${alignment.parallelismError.toFixed(2)}° spread · ` +
         `${alignment.angle.toFixed(1)}° off-axis · ` +
         `${alignment.beamWidth.toFixed(0)} / ${alignment.apertureHeight.toFixed(0)} px · ` +
