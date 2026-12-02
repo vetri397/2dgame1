@@ -301,6 +301,7 @@
         { x: 0.16, y: 0.7 }
       ];
       this.nodes = [];
+      this.obstacles = [];
       this.rayParticles = Array.from({ length: particleCount }, (_, i) =>
         this.createRayParticle(i % rayCount, Math.random())
       );
@@ -351,6 +352,42 @@
       return -1;
     }
 
+    setObstacles(grid, originX, originY, cellSize) {
+      this.obstacles = [];
+      for (let y = 0; y < grid.length; y++) {
+        for (let x = 0; x < grid[y].length; x++) {
+          if (grid[y][x]?.kind !== "brick") continue;
+          this.obstacles.push({
+            x: originX + x * cellSize,
+            y: originY + y * cellSize,
+            width: cellSize,
+            height: cellSize
+          });
+        }
+      }
+      this.updateRayGeometry();
+    }
+
+    segmentBoxEntry(startX, startY, dx, dy, box) {
+      let entry = -Infinity;
+      let exit = Infinity;
+      for (const [position, direction, min, max] of [
+        [startX, dx, box.x, box.x + box.width],
+        [startY, dy, box.y, box.y + box.height]
+      ]) {
+        if (Math.abs(direction) < 1e-8) {
+          if (position < min || position > max) return null;
+          continue;
+        }
+        const first = (min - position) / direction;
+        const second = (max - position) / direction;
+        entry = Math.max(entry, Math.min(first, second));
+        exit = Math.min(exit, Math.max(first, second));
+        if (entry > exit) return null;
+      }
+      return exit < 0 ? null : Math.max(0, entry);
+    }
+
     moveNodeTo(index, x, y) {
       const { leftX, rightX, topY, bottomY } = this.bounds;
       if (!this.nodeFractions[index]) return;
@@ -364,13 +401,35 @@
         topY + COLLIMATOR_NODE_RADIUS,
         Math.min(bottomY - COLLIMATOR_NODE_RADIUS, y)
       );
+      const current = this.nodes[index];
+      let nextX = clampedX;
+      let nextY = clampedY;
+      if (current) {
+        const moveX = clampedX - current.x;
+        const moveY = clampedY - current.y;
+        let earliestHit = 1;
+        for (const obstacle of this.obstacles) {
+          const hit = this.segmentBoxEntry(current.x, current.y, moveX, moveY, {
+            x: obstacle.x - COLLIMATOR_NODE_RADIUS,
+            y: obstacle.y - COLLIMATOR_NODE_RADIUS,
+            width: obstacle.width + COLLIMATOR_NODE_RADIUS * 2,
+            height: obstacle.height + COLLIMATOR_NODE_RADIUS * 2
+          });
+          if (hit !== null && hit < earliestHit) earliestHit = hit;
+        }
+        if (earliestHit < 1) {
+          const safeT = Math.max(0, earliestHit - 0.002);
+          nextX = current.x + moveX * safeT;
+          nextY = current.y + moveY * safeT;
+        }
+      }
       this.nodeFractions[index] = {
-        x: (clampedX - leftX) / spanX,
-        y: (clampedY - topY) / spanY
+        x: (nextX - leftX) / spanX,
+        y: (nextY - topY) / spanY
       };
       this.nodes[index] = {
-        x: clampedX,
-        y: clampedY
+        x: nextX,
+        y: nextY
       };
       this.updateRayGeometry();
     }
@@ -400,6 +459,8 @@
       const directionAngle = Math.atan2(dy, dx);
       const apertureRayYs = [];
       const rayRadius = 2.1;
+      let obstacleCollisions = 0;
+      this.nodeCollisions = [0, 0];
 
       for (const ray of this.rays) {
         ray.dx = dx;
@@ -428,22 +489,50 @@
           !Number.isFinite(maxT)
         ) {
           ray.apertureHit = false;
+          ray.obstacleHit = false;
+          ray.nodeHits = [false, false];
           ray.start = ray.end = { x: px, y: py };
           ray.length = 0;
           continue;
         }
+        let stopT = maxT;
+        ray.obstacleHit = false;
+        for (const obstacle of this.obstacles) {
+          const hit = this.segmentBoxEntry(px, py, dx, dy, {
+            x: obstacle.x - rayRadius,
+            y: obstacle.y - rayRadius,
+            width: obstacle.width + rayRadius * 2,
+            height: obstacle.height + rayRadius * 2
+          });
+          if (hit !== null && hit >= minT && hit <= stopT) {
+            stopT = hit;
+            ray.obstacleHit = true;
+          }
+        }
+        if (ray.obstacleHit) obstacleCollisions++;
         ray.apertureHit =
           ray.apertureHit &&
           apertureT >= minT &&
-          apertureT <= maxT;
+          apertureT <= stopT &&
+          !ray.obstacleHit;
         if (ray.apertureHit) {
           apertureRayYs.push(py + dy * apertureT);
         }
         ray.start = { x: px + dx * minT, y: py + dy * minT };
-        ray.end = { x: px + dx * maxT, y: py + dy * maxT };
+        ray.end = { x: px + dx * stopT, y: py + dy * stopT };
         ray.dx = dx;
         ray.dy = dy;
         ray.length = Math.hypot(ray.end.x - ray.start.x, ray.end.y - ray.start.y);
+        ray.nodeHits = this.nodes.map((node) => {
+          const nodeX = node.x - px;
+          const nodeY = node.y - py;
+          const along = nodeX * dx + nodeY * dy;
+          const distance = Math.abs(nodeX * dy - nodeY * dx);
+          return along >= minT && along <= stopT && distance <= rayRadius + 1;
+        });
+        for (let i = 0; i < ray.nodeHits.length; i++) {
+          if (ray.nodeHits[i]) this.nodeCollisions[i]++;
+        }
       }
 
       const rayAngles = this.rays.map((ray) => Math.atan2(ray.dy, ray.dx));
@@ -472,7 +561,10 @@
       const angleScore = Math.max(0, 1 - (Math.abs(directionAngle) * 180 / Math.PI) / 10);
       const centerScore = Math.max(0, 1 - targetOffset / (apertureHeight * 1.5));
       const widthScore = Math.min(1, apertureHeight / beamWidth);
-      const accuracy = Math.round(parallelScore * angleScore * centerScore * widthScore * 100);
+      const pathScore = obstacleCollisions === 0 && apertureRayYs.length === this.rays.length ? 1 : 0;
+      const accuracy = Math.round(
+        parallelScore * angleScore * centerScore * widthScore * pathScore * 100
+      );
       const passesAperture =
         apertureRayYs.length === this.rays.length &&
         beamTop >= apertureTop &&
@@ -487,6 +579,8 @@
         apertureHeight,
         raysThrough: apertureRayYs.length,
         rayCount: this.rays.length,
+        obstacleCollisions,
+        nodeCollisions: [...this.nodeCollisions],
         passesAperture,
         label: passesAperture && accuracy >= 90
           ? "Perfect Alignment"
@@ -708,10 +802,11 @@
       for (let i = 0; i < this.nodes.length; i++) {
         const node = this.nodes[i];
         const selected = i === selectedNode;
+        const rayContact = (this.nodeCollisions?.[i] || 0) > 0;
         const pulse = 0.72 + 0.28 * Math.sin(time * 5);
         ctx.save();
-        ctx.shadowColor = selected ? "#fff0a8" : "#e2ad55";
-        ctx.shadowBlur = selected ? 15 * pulse : 5;
+        ctx.shadowColor = selected ? "#fff0a8" : rayContact ? "#67e6a3" : "#e2ad55";
+        ctx.shadowBlur = selected ? 15 * pulse : rayContact ? 12 : 5;
         ctx.fillStyle = selected ? "rgba(255, 230, 160, 0.36)" : "rgba(31, 18, 12, 0.94)";
         ctx.strokeStyle = selected ? "#fff0b0" : "#e2ad55";
         ctx.lineWidth = selected ? 3 : 2;
@@ -724,6 +819,12 @@
           ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.arc(node.x, node.y, COLLIMATOR_NODE_RADIUS + 5, 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (rayContact) {
+          ctx.strokeStyle = "rgba(103, 230, 163, 0.8)";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, COLLIMATOR_NODE_RADIUS + 3, 0, Math.PI * 2);
           ctx.stroke();
         }
         ctx.restore();
@@ -2179,6 +2280,7 @@
       const resize = () => {
         const rect = this.canvasFrame.getBoundingClientRect();
         this.renderer.resize(rect.width, rect.height);
+        this.syncParticleBeamObstacles();
         this.updateAlignmentUI();
       };
       if (typeof ResizeObserver !== "undefined") {
@@ -2256,8 +2358,19 @@
 
     recomputeBeams() {
       this.beamResult = this.beamEngine.solve(this.grid, GRID_COLS, GRID_ROWS);
+      this.syncParticleBeamObstacles();
       this.updateOpticsCountUI();
       this.updateInspector();
+    }
+
+    syncParticleBeamObstacles() {
+      if (!this.grid || this.grid.length === 0) return;
+      this.particleBeams.setObstacles(
+        this.grid,
+        this.renderer.originX,
+        this.renderer.originY,
+        this.renderer.cellSize
+      );
     }
 
     getOpticsUsedCount() {
@@ -2673,7 +2786,11 @@
         `${alignment.parallelismError.toFixed(2)}° spread · ` +
         `${alignment.angle.toFixed(1)}° off-axis · ` +
         `${alignment.beamWidth.toFixed(0)} / ${alignment.apertureHeight.toFixed(0)} px · ` +
-        `${alignment.passesAperture ? "Aperture clear" : "Aperture missed"}`;
+        `${alignment.obstacleCollisions
+          ? `${alignment.obstacleCollisions} kiln obstacle hit${alignment.obstacleCollisions === 1 ? "" : "s"}`
+          : alignment.passesAperture
+            ? "Aperture clear"
+            : "Aperture missed"}`;
     }
 
     selectTool(type) {
@@ -2804,7 +2921,12 @@
         this.updateVesselTelemetry();
       }
 
-      if (!this.batchWon && this.vessels.length > 0 && vitrifiedCount === this.vessels.length) {
+      if (
+        !this.batchWon &&
+        this.vessels.length > 0 &&
+        vitrifiedCount === this.vessels.length &&
+        this.particleBeams.alignment.passesAperture
+      ) {
         this.onBatchComplete();
       }
     }
