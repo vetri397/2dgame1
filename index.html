@@ -55,7 +55,7 @@
     <main class="studio-layout">
       <section class="chamber-stage">
         <div class="canvas-frame" id="canvasFrame">
-          <canvas id="kilnCanvas" aria-label="Kiln-Glaze Collimator Interactive Board"></canvas>
+          <canvas id="kilnCanvas" tabindex="0" aria-label="Kiln-Glaze Collimator Interactive Board. Drag the A and B beam nodes to aim and narrow the parallel rays. Focus the board to move the selected node with arrow keys; use left and right brackets to select a node."></canvas>
 
           <!-- Victory Overlay -->
           <div id="victoryOverlay" class="overlay-backdrop hidden">
@@ -109,6 +109,9 @@
         <div class="controls-banner" aria-label="Control Instructions">
           <div class="control-chip"><kbd>Click</kbd><span>Place or Rotate Optic</span></div>
           <div class="control-chip"><kbd>Drag</kbd><span>Reposition Optic</span></div>
+          <div class="control-chip"><kbd>Drag A/B</kbd><span>Aim &amp; Narrow Parallel Rays</span></div>
+          <div class="control-chip"><kbd>← ↑ ↓ →</kbd><span>Move Selected Node</span></div>
+          <div class="control-chip"><kbd>[</kbd> / <kbd>]</kbd><span>Select A / B</span></div>
           <div class="control-chip"><kbd>Right-Click</kbd><span>Remove to Tray</span></div>
           <div class="control-chip"><kbd>1</kbd>–<kbd>4</kbd><span>Select Tool</span></div>
           <div class="control-chip"><kbd>R</kbd><span>Rotate</span></div>
@@ -361,6 +364,10 @@
         <div class="codex-item">
           <h4>Collimator Lens ( ↔  ↕ )</h4>
           <p>Concentrates a beam into a <strong>High-Fire Collimated Beam</strong> (bright white core + chevrons). Beams must enter along its open aperture; perpendicular beams are blocked.</p>
+        </div>
+        <div class="codex-item">
+          <h4>Beam Collimator Nodes (A / B)</h4>
+          <p>Drag the two kiln nodes to aim the golden beam with their midpoint and set its width with their separation. Every ray stays parallel. Focus the board and use the arrow keys to move the selected node; <kbd>[</kbd> and <kbd>]</kbd> select A or B.</p>
         </div>
         <div class="codex-item">
           <h4>Oxide Mixer ( ▲ ▶ ▼ ◀ )</h4>

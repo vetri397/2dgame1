@@ -303,9 +303,14 @@ button {
   display: block;
   width: 100%;
   height: 100%;
-  cursor: crosshair;
+  cursor: grab;
   user-select: none;
   -webkit-user-select: none;
+}
+
+#kilnCanvas:focus-visible {
+  outline: 2px solid var(--gold-bright);
+  outline-offset: -4px;
 }
 
 /* Tool Dock */

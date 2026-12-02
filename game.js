@@ -289,13 +289,17 @@
 
       this.rays = Array.from({ length: rayCount }, (_, i) => ({
         index: i,
-        fracY: (i + 0.5) / rayCount,
-        y: 0,
+        frac: rayCount === 1 ? 0.5 : i / (rayCount - 1),
         speed: 0.22 + (i % 3) * 0.045,
         phase: i * 1.35,
         pulses: [i * 0.19, (i * 0.19 + 0.34) % 1, (i * 0.19 + 0.68) % 1]
       }));
 
+      this.nodeFractions = [
+        { x: 0.16, y: 0.3 },
+        { x: 0.16, y: 0.7 }
+      ];
+      this.nodes = [];
       this.rayParticles = Array.from({ length: particleCount }, (_, i) =>
         this.createRayParticle(i % rayCount, Math.random())
       );
@@ -325,9 +329,90 @@
       this.bounds.rightX = rightX;
       this.bounds.topY = topY;
       this.bounds.bottomY = bottomY;
-      const spanY = Math.max(40, bottomY - topY);
+      const spanX = rightX - leftX;
+      const spanY = bottomY - topY;
+      this.nodes = this.nodeFractions.map((node) => ({
+        x: leftX + node.x * spanX,
+        y: topY + node.y * spanY
+      }));
+      this.updateRayGeometry();
+    }
+
+    hitTestNode(x, y) {
+      for (let i = this.nodes.length - 1; i >= 0; i--) {
+        if (Math.hypot(x - this.nodes[i].x, y - this.nodes[i].y) <= 18) return i;
+      }
+      return -1;
+    }
+
+    moveNodeTo(index, x, y) {
+      const { leftX, rightX, topY, bottomY } = this.bounds;
+      if (!this.nodeFractions[index]) return;
+      const spanX = rightX - leftX;
+      const spanY = bottomY - topY;
+      this.nodeFractions[index] = {
+        x: Math.max(0.08, Math.min(0.48, (x - leftX) / spanX)),
+        y: Math.max(0.08, Math.min(0.92, (y - topY) / spanY))
+      };
+      this.nodes[index] = {
+        x: leftX + this.nodeFractions[index].x * spanX,
+        y: topY + this.nodeFractions[index].y * spanY
+      };
+      this.updateRayGeometry();
+    }
+
+    moveNodeBy(index, dx, dy) {
+      const node = this.nodes[index];
+      if (!node) return;
+      this.moveNodeTo(index, node.x + dx, node.y + dy);
+    }
+
+    updateRayGeometry() {
+      if (this.nodes.length < 2) return;
+      const { leftX, rightX, topY, bottomY } = this.bounds;
+      const anchorY = (topY + bottomY) * 0.5;
+      const center = {
+        x: (this.nodes[0].x + this.nodes[1].x) * 0.5,
+        y: (this.nodes[0].y + this.nodes[1].y) * 0.5
+      };
+      const directionLength = Math.hypot(center.x - leftX, center.y - anchorY) || 1;
+      const dx = (center.x - leftX) / directionLength;
+      const dy = (center.y - anchorY) / directionLength;
+      const normalX = -dy;
+      const normalY = dx;
+      const nodeDeltaX = this.nodes[1].x - this.nodes[0].x;
+      const nodeDeltaY = this.nodes[1].y - this.nodes[0].y;
+      const halfWidth = Math.max(7, Math.abs(nodeDeltaX * normalX + nodeDeltaY * normalY) * 0.5);
+
       for (const ray of this.rays) {
-        ray.y = topY + ray.fracY * spanY;
+        const offset = (ray.frac - 0.5) * 2 * halfWidth;
+        const px = center.x + normalX * offset;
+        const py = center.y + normalY * offset;
+        let minT = -Infinity;
+        let maxT = Infinity;
+        const clipAxis = (position, direction, min, max) => {
+          if (Math.abs(direction) < 1e-6) return position >= min && position <= max;
+          const a = (min - position) / direction;
+          const b = (max - position) / direction;
+          minT = Math.max(minT, Math.min(a, b));
+          maxT = Math.min(maxT, Math.max(a, b));
+          return minT <= maxT;
+        };
+        if (
+          !clipAxis(px, dx, leftX, rightX) ||
+          !clipAxis(py, dy, topY, bottomY) ||
+          !Number.isFinite(minT) ||
+          !Number.isFinite(maxT)
+        ) {
+          ray.start = ray.end = { x: px, y: py };
+          ray.length = 0;
+          continue;
+        }
+        ray.start = { x: px + dx * minT, y: py + dy * minT };
+        ray.end = { x: px + dx * maxT, y: py + dy * maxT };
+        ray.dx = dx;
+        ray.dy = dy;
+        ray.length = Math.hypot(ray.end.x - ray.start.x, ray.end.y - ray.start.y);
       }
     }
 
@@ -398,86 +483,73 @@
     }
 
     drawGoldenRays(ctx, time) {
-      const { leftX, rightX } = this.bounds;
-      const spanX = Math.max(40, rightX - leftX);
-
       ctx.save();
 
-      // Draw left-side golden intake emitters mounted along left chamber edge
       for (const ray of this.rays) {
-        const py = ray.y;
+        if (!ray.length) continue;
+        const { start, end } = ray;
         const pulse = 0.78 + 0.22 * Math.sin(time * 3.4 + ray.phase);
-
-        // Emitter housing on left wall
         ctx.fillStyle = "#2b1910";
         ctx.strokeStyle = "#d9a448";
         ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.arc(leftX - 4, py, 5.5, 0, Math.PI * 2);
+        ctx.arc(start.x, start.y, 5.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
-        // Glowing golden aperture flare
-        const portGlow = ctx.createRadialGradient(leftX, py, 1, leftX, py, 16);
+        const portGlow = ctx.createRadialGradient(start.x, start.y, 1, start.x, start.y, 16);
         portGlow.addColorStop(0, `rgba(255, 244, 194, ${0.85 * pulse})`);
         portGlow.addColorStop(0.45, `rgba(255, 190, 64, ${0.45 * pulse})`);
         portGlow.addColorStop(1, "rgba(255, 145, 24, 0)");
         ctx.fillStyle = portGlow;
         ctx.beginPath();
-        ctx.arc(leftX, py, 16, 0, Math.PI * 2);
+        ctx.arc(start.x, start.y, 16, 0, Math.PI * 2);
         ctx.fill();
-      }
 
-      // Additive luminous golden rays, wave pulses, and particles
-      ctx.globalCompositeOperation = "lighter";
-      ctx.lineCap = "round";
-
-      for (const ray of this.rays) {
-        const y = ray.y;
+        ctx.globalCompositeOperation = "lighter";
+        ctx.lineCap = "round";
         const shimmer = 0.84 + 0.16 * Math.sin(time * 2.6 + ray.phase);
-
-        // Outer golden-amber atmospheric bloom
-        const beamGrad = ctx.createLinearGradient(leftX, y, rightX, y);
+        const beamGrad = ctx.createLinearGradient(start.x, start.y, end.x, end.y);
         beamGrad.addColorStop(0, `rgba(255, 200, 74, ${0.2 * shimmer})`);
         beamGrad.addColorStop(0.5, `rgba(255, 184, 58, ${0.12 * shimmer})`);
         beamGrad.addColorStop(1, `rgba(255, 150, 38, ${0.05 * shimmer})`);
         ctx.strokeStyle = beamGrad;
         ctx.lineWidth = 14;
         ctx.beginPath();
-        ctx.moveTo(leftX, y);
-        ctx.lineTo(rightX, y);
+        ctx.moveTo(start.x, start.y);
+        ctx.lineTo(end.x, end.y);
         ctx.stroke();
 
-        // Main golden light ray body
-        const coreGrad = ctx.createLinearGradient(leftX, y, rightX, y);
+        const coreGrad = ctx.createLinearGradient(start.x, start.y, end.x, end.y);
         coreGrad.addColorStop(0, `rgba(255, 226, 118, ${0.38 * shimmer})`);
         coreGrad.addColorStop(0.6, `rgba(255, 202, 84, ${0.26 * shimmer})`);
         coreGrad.addColorStop(1, `rgba(255, 178, 56, ${0.1 * shimmer})`);
         ctx.strokeStyle = coreGrad;
         ctx.lineWidth = 4.2;
         ctx.beginPath();
-        ctx.moveTo(leftX, y);
-        ctx.lineTo(rightX, y);
+        ctx.moveTo(start.x, start.y);
+        ctx.lineTo(end.x, end.y);
         ctx.stroke();
 
-        // Fine white-gold laser filament
         ctx.strokeStyle = `rgba(255, 250, 220, ${0.42 * shimmer})`;
         ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.moveTo(leftX, y);
-        ctx.lineTo(rightX, y);
+        ctx.moveTo(start.x, start.y);
+        ctx.lineTo(end.x, end.y);
         ctx.stroke();
 
-        // Smooth continuous traveling golden energy wave pulses
         for (const u of ray.pulses) {
-          const px = leftX + u * spanX;
-          const pulseLen = 58;
-          const xStart = Math.max(leftX, px - pulseLen);
-          const xEnd = Math.min(rightX, px + 14);
-          if (xEnd <= xStart) continue;
-
+          const px = start.x + (end.x - start.x) * u;
+          const py = start.y + (end.y - start.y) * u;
+          const pulseStart = Math.max(0, u - 58 / ray.length);
+          const pulseEnd = Math.min(1, u + 14 / ray.length);
+          if (pulseEnd <= pulseStart) continue;
           const edgeFade = Math.sin(u * Math.PI);
-          const wGrad = ctx.createLinearGradient(xStart, y, xEnd, y);
+          const xStart = start.x + (end.x - start.x) * pulseStart;
+          const yStart = start.y + (end.y - start.y) * pulseStart;
+          const xEnd = start.x + (end.x - start.x) * pulseEnd;
+          const yEnd = start.y + (end.y - start.y) * pulseEnd;
+          const wGrad = ctx.createLinearGradient(xStart, yStart, xEnd, yEnd);
           wGrad.addColorStop(0, "rgba(255, 210, 90, 0)");
           wGrad.addColorStop(0.7, `rgba(255, 236, 158, ${0.52 * edgeFade})`);
           wGrad.addColorStop(1, "rgba(255, 255, 240, 0)");
@@ -485,41 +557,62 @@
           ctx.strokeStyle = wGrad;
           ctx.lineWidth = 6.5;
           ctx.beginPath();
-          ctx.moveTo(xStart, y);
-          ctx.lineTo(xEnd, y);
+          ctx.moveTo(xStart, yStart);
+          ctx.lineTo(xEnd, yEnd);
           ctx.stroke();
         }
-      }
 
-      // Draw continuous golden particles riding along the parallel rays
-      for (const p of this.rayParticles) {
-        const ray = this.rays[p.rayIndex];
-        if (!ray) continue;
-        const px = leftX + p.fracX * spanX;
-        const py = ray.y + p.yOffset + Math.sin(time * p.freq + p.phase) * p.amp;
+        for (const p of this.rayParticles) {
+          if (p.rayIndex !== ray.index) continue;
+          const along = p.fracX;
+          const px = start.x + (end.x - start.x) * along - ray.dy * p.yOffset;
+          const py = start.y + (end.y - start.y) * along + ray.dx * p.yOffset +
+            Math.sin(time * p.freq + p.phase) * p.amp;
         const edgeFade = Math.min(1, p.fracX * 8) * Math.min(1, (1 - p.fracX) * 5);
         const a = p.alpha * edgeFade;
         if (a <= 0.01) continue;
 
-        // Motion-streak tail behind particle
-        const tailX = Math.max(leftX, px - p.tail);
-        const tailGrad = ctx.createLinearGradient(tailX, py, px, py);
+        const tailX = px - ray.dx * p.tail;
+        const tailY = py - ray.dy * p.tail;
+        const tailGrad = ctx.createLinearGradient(tailX, tailY, px, py);
         tailGrad.addColorStop(0, "rgba(255, 195, 65, 0)");
         tailGrad.addColorStop(1, `rgba(255, 235, 150, ${a * 0.72})`);
         ctx.strokeStyle = tailGrad;
         ctx.lineWidth = p.size * 0.9;
         ctx.beginPath();
-        ctx.moveTo(tailX, py);
+        ctx.moveTo(tailX, tailY);
         ctx.lineTo(px, py);
         ctx.stroke();
 
-        // Luminous particle head
         ctx.fillStyle = `rgba(255, 248, 206, ${a})`;
         ctx.beginPath();
         ctx.arc(px, py, p.size, 0, Math.PI * 2);
         ctx.fill();
+        }
       }
 
+      ctx.restore();
+    }
+
+    drawCollimatorNodes(ctx, selectedNode) {
+      if (this.nodes.length < 2) return;
+      ctx.save();
+      for (let i = 0; i < this.nodes.length; i++) {
+        const node = this.nodes[i];
+        const selected = i === selectedNode;
+        ctx.fillStyle = selected ? "rgba(255, 230, 160, 0.24)" : "rgba(31, 18, 12, 0.92)";
+        ctx.strokeStyle = selected ? "#fff0b0" : "#e2ad55";
+        ctx.lineWidth = selected ? 3 : 2;
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, selected ? 13 : 11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#fff4d2";
+        ctx.font = "700 11px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String.fromCharCode(65 + i), node.x, node.y);
+      }
       ctx.restore();
     }
 
@@ -973,6 +1066,7 @@
       this.drawHoverGhost(ctx, state);
       if (this.particleBeams) {
         this.particleBeams.drawSegmentParticles(ctx);
+        this.particleBeams.drawCollimatorNodes(ctx, state.selectedControlNode);
       }
       this.particles.draw(ctx);
 
@@ -1857,6 +1951,8 @@
       this.hoverCell = null;
       this.selectedCell = null;
       this.dragState = null;
+      this.controlNodeDrag = null;
+      this.selectedControlNode = 0;
       this.undoStack = [];
 
       this.beamResult = { segments: [], vesselHits: new Map(), activeNodes: new Set(), mixerEmitted: new Map() };
@@ -2155,13 +2251,25 @@
       this.canvas.addEventListener("pointerdown", (e) => {
         if (this.batchWon) return;
         const cellPos = this.renderer.screenToCell(e.clientX, e.clientY);
-        if (!cellPos) return;
 
         // Right click immediately removes player-placed optic
         if (e.button === 2) {
-          this.removeCell(cellPos.x, cellPos.y);
+          if (cellPos) this.removeCell(cellPos.x, cellPos.y);
           return;
         }
+
+        const rect = this.canvas.getBoundingClientRect();
+        const pointerX = e.clientX - rect.left;
+        const pointerY = e.clientY - rect.top;
+        const controlNode = this.particleBeams.hitTestNode(pointerX, pointerY);
+        if (controlNode !== -1) {
+          this.selectedControlNode = controlNode;
+          this.controlNodeDrag = controlNode;
+          this.canvas.focus({ preventScroll: true });
+          this.canvas.setPointerCapture(e.pointerId);
+          return;
+        }
+        if (!cellPos) return;
 
         const existing = this.grid[cellPos.y][cellPos.x];
         this.selectedCell = { ...cellPos };
@@ -2201,6 +2309,16 @@
         const rect = this.canvas.getBoundingClientRect();
         this.hoverCell = this.renderer.screenToCell(e.clientX, e.clientY);
 
+        if (this.controlNodeDrag !== null) {
+          this.particleBeams.moveNodeTo(
+            this.controlNodeDrag,
+            e.clientX - rect.left,
+            e.clientY - rect.top
+          );
+          this.updateInspector();
+          return;
+        }
+
         if (this.dragState) {
           const dist = Math.hypot(e.clientX - this.dragState.startX, e.clientY - this.dragState.startY);
           if (dist > 8) {
@@ -2213,6 +2331,10 @@
       });
 
       this.canvas.addEventListener("pointerup", (e) => {
+        if (this.controlNodeDrag !== null) {
+          this.controlNodeDrag = null;
+          return;
+        }
         if (!this.dragState) return;
         const drag = this.dragState;
         this.dragState = null;
@@ -2238,6 +2360,11 @@
         }
       });
 
+      this.canvas.addEventListener("pointercancel", () => {
+        this.controlNodeDrag = null;
+        this.dragState = null;
+      });
+
       this.canvas.addEventListener("pointerleave", () => {
         this.hoverCell = null;
         this.updateInspector();
@@ -2248,7 +2375,21 @@
         if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
         const k = e.key.toLowerCase();
 
-        if (k === "1" || k === "2" || k === "3" || k === "4") {
+        if (document.activeElement === this.canvas && k.startsWith("arrow")) {
+          const step = e.shiftKey ? 24 : 8;
+          const moves = {
+            arrowup: [0, -step],
+            arrowdown: [0, step],
+            arrowleft: [-step, 0],
+            arrowright: [step, 0]
+          };
+          const [dx, dy] = moves[k];
+          this.particleBeams.moveNodeBy(this.selectedControlNode, dx, dy);
+          e.preventDefault();
+        } else if (document.activeElement === this.canvas && (k === "[" || k === "]")) {
+          this.selectedControlNode = k === "[" ? 0 : 1;
+          e.preventDefault();
+        } else if (k === "1" || k === "2" || k === "3" || k === "4") {
           const idx = Number(k) - 1;
           if (TOOL_TYPES[idx]) {
             this.selectTool(TOOL_TYPES[idx].type);
@@ -2414,6 +2555,7 @@
         selectedTool: this.selectedTool,
         toolOrientation: this.toolOrientation,
         removeMode: this.removeMode,
+        selectedControlNode: this.selectedControlNode,
         time: this.time
       });
 
