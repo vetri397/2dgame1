@@ -298,6 +298,7 @@
       this.nodes = [];
       this.obstacles = [];
       this.thermalCracks = [];
+      this.instability = 0;
       this.rayParticles = [];
       this.crackDamageDuration = 0.85;
 
@@ -478,6 +479,7 @@
       if (!enabled) {
         this.thermalCracks = [];
         this.thermalCrackWarning = false;
+        this.instability = 0;
         for (const ray of this.rays) {
           ray.crackDamageRemaining = 0;
           ray.crackDamaged = false;
@@ -528,6 +530,11 @@
         }
         ray.crackDamaged = ray.crackDamageRemaining > 0;
       }
+      const damagedRays = this.rays.filter((ray) => ray.crackDamaged).length;
+      this.instability = Math.max(
+        0,
+        Math.min(100, this.instability + dt * (damagedRays ? damagedRays * 24 : -8))
+      );
       this.thermalCrackWarning = warning;
       this.updateRayGeometry();
     }
@@ -722,7 +729,7 @@
       const centerScore = Math.max(0, 1 - targetOffset / (apertureHeight * 1.5));
       const widthScore = Math.min(1, apertureHeight / beamWidth);
       const pathScore = obstacleCollisions === 0 && apertureRayYs.length === this.rays.length ? 1 : 0;
-      const stability = Math.max(0, 100 - crackHits * 32);
+      const stability = Math.max(0, 100 - this.instability);
       const accuracy = Math.round(
         parallelScore * angleScore * centerScore * widthScore * pathScore * stability
       );
@@ -2619,6 +2626,9 @@
         victoryOverlay: document.getElementById("victoryOverlay"),
         failureOverlay: document.getElementById("failureOverlay"),
         retryFailedLevelBtn: document.getElementById("retryFailedLevelBtn"),
+        failureTitle: document.getElementById("failureTitle"),
+        failureNote: document.getElementById("failureNote"),
+        failureMenuBtn: document.getElementById("failureMenuBtn"),
         victoryTitle: document.getElementById("victoryTitle"),
         victoryStars: document.getElementById("victoryStars"),
         victoryOptics: document.getElementById("victoryOptics"),
@@ -2628,6 +2638,7 @@
         victoryScoreBreakdown: document.getElementById("victoryScoreBreakdown"),
         victoryNote: document.getElementById("victoryNote"),
         replayBatchBtn: document.getElementById("replayBatchBtn"),
+        victoryMenuBtn: document.getElementById("victoryMenuBtn"),
         nextBatchBtn: document.getElementById("nextBatchBtn"),
         folioModal: document.getElementById("folioModal"),
         folioGrid: document.getElementById("folioGrid"),
@@ -3190,6 +3201,14 @@
 
       this.dom.replayBatchBtn.addEventListener("click", () => this.loadLevel(this.levelIndex));
       this.dom.retryFailedLevelBtn.addEventListener("click", () => this.loadLevel(this.levelIndex));
+      this.dom.failureMenuBtn.addEventListener("click", () => {
+        this.dom.failureOverlay.classList.add("hidden");
+        this.showMainMenu();
+      });
+      this.dom.victoryMenuBtn.addEventListener("click", () => {
+        this.dom.victoryOverlay.classList.add("hidden");
+        this.showMainMenu();
+      });
       this.dom.nextBatchBtn.addEventListener("click", () => {
         if (this.levelIndex < LEVELS.length - 1) {
           this.loadLevel(this.levelIndex + 1);
@@ -3376,11 +3395,17 @@
         Boolean(level.highPressure)
       );
       if (level.highPressure) this.updateAlignmentUI();
-      this.updateVessels(dt);
-      const timeLimit = LEVELS[this.levelIndex].timeLimit;
+      const timeLimit = level.timeLimit;
       if (!this.batchWon && Number.isFinite(timeLimit) && this.batchElapsed >= timeLimit) {
-        this.onBatchFailed();
+        this.onBatchFailed("timeout");
+      } else if (
+        !this.batchWon &&
+        level.highPressure &&
+        this.particleBeams.instability >= 100
+      ) {
+        this.onBatchFailed("instability");
       }
+      this.updateVessels(dt);
       this.updatePressureTimerUI();
       this.particles.update(dt);
       this.particleBeams.update(
@@ -3474,13 +3499,16 @@
         this.updateVesselTelemetry();
       }
 
+      const alignmentReady =
+        this.particleBeams.alignment.passesAperture &&
+        this.particleBeams.alignment.accuracy >= 55;
       const apertureObjectiveComplete =
         LEVELS[this.levelIndex].objective === "aperture" &&
-        this.particleBeams.alignment.passesAperture;
+        alignmentReady;
       const vesselObjectiveComplete =
         this.vessels.length > 0 &&
         vitrifiedCount === this.vessels.length &&
-        this.particleBeams.alignment.passesAperture;
+        alignmentReady;
       if (!this.batchWon && (apertureObjectiveComplete || vesselObjectiveComplete)) {
         this.onBatchComplete();
       }
@@ -3526,6 +3554,8 @@
 
       this.dom.nextBatchBtn.textContent =
         this.levelIndex < LEVELS.length - 1 ? "Next Batch ▶" : "View Kiln Folio";
+      this.dom.victoryNote.textContent =
+        `${this.dom.victoryNote.textContent} Alignment ${this.particleBeams.alignment.accuracy}% cleared the aperture.`;
 
       setTimeout(() => {
         if (this.batchWon) {
@@ -3534,8 +3564,17 @@
       }, 450);
     }
 
-    onBatchFailed() {
+    onBatchFailed(reason = "timeout") {
       this.batchWon = true;
+      if (reason === "instability") {
+        this.dom.failureTitle.textContent = "The beam collapsed";
+        this.dom.failureNote.textContent =
+          "Thermal cracks overwhelmed the beam stability. Let the cracks pass, then realign and try again.";
+      } else {
+        this.dom.failureTitle.textContent = "The kiln cooled out";
+        this.dom.failureNote.textContent =
+          "The beam did not clear the aperture with stable alignment before time ran out.";
+      }
       this.dom.failureOverlay.classList.remove("hidden");
     }
 

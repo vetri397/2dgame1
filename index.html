@@ -103,6 +103,7 @@
               <p class="victory-note" id="victoryNote">Clean optical alignment achieved within master par.</p>
               <div class="victory-actions">
                 <button id="replayBatchBtn" class="secondary-btn">Replay Batch</button>
+                <button id="victoryMenuBtn" class="secondary-btn">Main Menu</button>
                 <button id="nextBatchBtn" class="primary-btn">Next Batch ▶</button>
               </div>
             </div>
@@ -113,9 +114,10 @@
             <div class="modal-card failure-card">
               <div class="victory-kicker">FIRING WINDOW CLOSED</div>
               <h2 id="failureTitle">The kiln cooled out</h2>
-              <p class="victory-note">The beam did not pass through the aperture before time ran out. Reset the nodes and try again.</p>
+              <p class="victory-note" id="failureNote">The beam did not clear the aperture with stable alignment before time ran out.</p>
               <div class="victory-actions">
-                <button id="retryFailedLevelBtn" class="primary-btn">Retry Finale</button>
+                <button id="retryFailedLevelBtn" class="primary-btn">Restart Level</button>
+                <button id="failureMenuBtn" class="secondary-btn">Main Menu</button>
               </div>
             </div>
           </div>
