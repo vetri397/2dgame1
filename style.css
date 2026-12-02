@@ -1522,15 +1522,18 @@ kbd {
   background: #2b1911;
 }
 
-.folio-item:disabled {
-  color: var(--beige-muted);
+.folio-item:disabled,
+.folio-item.locked {
+  color: var(--beige-dim);
+  border-color: rgba(77, 48, 32, 0.65);
   cursor: not-allowed;
-  opacity: 0.62;
+  opacity: 0.68;
 }
 
-.folio-item:disabled:hover {
-  border-color: var(--kiln-border);
+.folio-item:disabled:hover,
+.folio-item.locked:hover {
   background: #170d09;
+  border-color: rgba(77, 48, 32, 0.65);
 }
 
 .folio-item.current {
@@ -1555,23 +1558,6 @@ kbd {
   color: var(--beige-muted);
 }
 
-.folio-hint {
-  margin-top: 5px;
-  color: var(--beige-muted);
-  font-size: 0.78rem;
-}
-
-.folio-item-status {
-  color: var(--beige-muted);
-  font-size: 0.88rem;
-  letter-spacing: 2px;
-  white-space: nowrap;
-}
-
-.folio-item:not(:disabled) .folio-item-status {
-  color: var(--gold-bright);
-}
-
 .folio-stars {
   font-size: 0.95rem;
   letter-spacing: 2px;
@@ -1581,6 +1567,15 @@ kbd {
 
 .folio-stars .on {
   color: var(--gold-bright);
+}
+
+.folio-lock {
+  font-size: 1.1rem;
+  filter: grayscale(0.4);
+}
+
+.folio-item-results {
+  flex-shrink: 0;
 }
 
 .codex-card {

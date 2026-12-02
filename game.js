@@ -1497,7 +1497,7 @@
       this.cellSize = 70;
       this.originX = 0;
       this.originY = 0;
-      this.fogParticles = Array.from({ length: 28 }, (_, index) => ({
+      this.fogParticles = Array.from({ length: 18 }, (_, index) => ({
         x: Math.random(),
         y: Math.random(),
         radius: 32 + Math.random() * 76,
@@ -1563,13 +1563,19 @@
     }
 
     screenToCell(clientX, clientY) {
-      const rect = this.canvas.getBoundingClientRect();
-      const px = clientX - rect.left;
-      const py = clientY - rect.top;
+      const { x: px, y: py } = this.clientToCanvas(clientX, clientY);
       const gx = Math.floor((px - this.originX) / this.cellSize);
       const gy = Math.floor((py - this.originY) / this.cellSize);
       if (gx < 0 || gx >= GRID_COLS || gy < 0 || gy >= GRID_ROWS) return null;
       return { x: gx, y: gy };
+    }
+
+    clientToCanvas(clientX, clientY) {
+      const rect = this.canvas.getBoundingClientRect();
+      return {
+        x: (clientX - rect.left) * (this.width / Math.max(1, rect.width)),
+        y: (clientY - rect.top) * (this.height / Math.max(1, rect.height))
+      };
     }
 
     cellCenter(gx, gy) {
@@ -2582,7 +2588,6 @@
       this.batchWon = false;
       this.progress = this.loadProgress();
       this.scoreRecords = this.loadScoreRecords();
-      this.unlockedLevel = this.loadUnlockedLevel();
 
       this.dom = this.cacheDom();
       this.bindEvents();
@@ -2684,7 +2689,8 @@
 
     loadProgress() {
       try {
-        return JSON.parse(localStorage.getItem("kgc_progress") || "{}");
+        const progress = JSON.parse(localStorage.getItem("kgc_progress") || "{}");
+        return progress && typeof progress === "object" && !Array.isArray(progress) ? progress : {};
       } catch {
         return {};
       }
@@ -2697,30 +2703,6 @@
       } catch {
         return {};
       }
-    }
-
-    loadUnlockedLevel() {
-      const saved = Number.parseInt(localStorage.getItem("kgc_unlocked_level") || "1", 10);
-      const completedLevels = Object.keys(this.progress)
-        .map(Number)
-        .filter((levelId) => Number.isInteger(levelId) && this.progress[levelId] > 0);
-      const progressUnlock = completedLevels.length ? Math.max(...completedLevels) + 1 : 1;
-      return Math.max(1, Math.min(LEVELS.length, Math.max(
-        Number.isFinite(saved) ? saved : 1,
-        progressUnlock
-      )));
-    }
-
-    isLevelUnlocked(index) {
-      return index >= 0 && index < this.unlockedLevel;
-    }
-
-    unlockNextLevel(completedLevelId) {
-      const nextUnlocked = Math.min(LEVELS.length, completedLevelId + 1);
-      if (nextUnlocked <= this.unlockedLevel) return;
-      this.unlockedLevel = nextUnlocked;
-      localStorage.setItem("kgc_unlocked_level", String(this.unlockedLevel));
-      this.updateHeaderUI();
     }
 
     calculateLevelScore(alignment, elapsed, level) {
@@ -2768,7 +2750,14 @@
         this.progress[levelId] = stars;
         localStorage.setItem("kgc_progress", JSON.stringify(this.progress));
         this.updateMenuSummary();
+        this.updateHeaderUI();
       }
+    }
+
+    isLevelUnlocked(index) {
+      if (!Number.isInteger(index) || index < 0 || index >= LEVELS.length) return false;
+      if (index === 0) return true;
+      return (this.progress[LEVELS[index - 1].id] || 0) > 0;
     }
 
     setupResizeObserver() {
@@ -2787,8 +2776,11 @@
     }
 
     loadLevel(index) {
-      const requestedIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
-      this.levelIndex = Math.min(requestedIndex, this.unlockedLevel - 1);
+      const requestedIndex = Number(index);
+      if (!Number.isFinite(requestedIndex)) return false;
+      const nextIndex = Math.max(0, Math.min(LEVELS.length - 1, Math.trunc(requestedIndex)));
+      if (!this.isLevelUnlocked(nextIndex)) return false;
+      this.levelIndex = nextIndex;
       const lvl = LEVELS[this.levelIndex];
 
       this.particleBeams.setRayCount(lvl.rayCount || 5);
@@ -2871,6 +2863,7 @@
       this.updateTutorialUI();
       this.updatePressureTimerUI();
       if (this.dom) this.updateMenuSummary();
+      return true;
     }
 
     recomputeBeams() {
@@ -3015,9 +3008,9 @@
           return;
         }
 
-        const rect = this.canvas.getBoundingClientRect();
-        const pointerX = e.clientX - rect.left;
-        const pointerY = e.clientY - rect.top;
+        const pointer = this.renderer.clientToCanvas(e.clientX, e.clientY);
+        const pointerX = pointer.x;
+        const pointerY = pointer.y;
         const controlNode = this.particleBeams.hitTestNode(pointerX, pointerY);
         if (controlNode !== -1) {
           if (!this.beamActivated) {
@@ -3074,6 +3067,7 @@
 
       this.canvas.addEventListener("pointermove", (e) => {
         const rect = this.canvas.getBoundingClientRect();
+        const pointer = this.renderer.clientToCanvas(e.clientX, e.clientY);
         this.hoverCell = this.renderer.screenToCell(e.clientX, e.clientY);
 
         if (this.controlNodeDrag !== null) {
@@ -3081,8 +3075,8 @@
           const previousNode = this.particleBeams.nodes[this.controlNodeDrag.index];
           this.particleBeams.moveNodeTo(
             this.controlNodeDrag.index,
-            e.clientX - rect.left + this.controlNodeDrag.offsetX,
-            e.clientY - rect.top + this.controlNodeDrag.offsetY
+            pointer.x + this.controlNodeDrag.offsetX,
+            pointer.y + this.controlNodeDrag.offsetY
           );
           const movedNode = this.particleBeams.nodes[this.controlNodeDrag.index];
           if (
@@ -3098,7 +3092,7 @@
           return;
         }
         this.canvas.style.cursor =
-          this.particleBeams.hitTestNode(e.clientX - rect.left, e.clientY - rect.top) !== -1
+          this.particleBeams.hitTestNode(pointer.x, pointer.y) !== -1
             ? "grab"
             : "crosshair";
 
@@ -3432,7 +3426,12 @@
     }
 
     updateControlNodeKeyboard(dt) {
-      if (this.batchWon || document.activeElement !== this.canvas || this.controlNodeKeys.size === 0) return;
+      if (
+        this.batchWon ||
+        !this.dom.mainMenuOverlay.classList.contains("hidden") ||
+        document.activeElement !== this.canvas ||
+        this.controlNodeKeys.size === 0
+      ) return;
       const dx =
         Number(this.controlNodeKeys.has("arrowright") || this.controlNodeKeys.has("d")) -
         Number(this.controlNodeKeys.has("arrowleft") || this.controlNodeKeys.has("a"));
@@ -3468,27 +3467,36 @@
       }
 
       const level = LEVELS[this.levelIndex];
-      this.particleBeams.updateThermalCracks(
-        dt,
-        this.batchElapsed,
-        Boolean(level.highPressure)
-      );
-      const crackWarningActive = Boolean(this.particleBeams.thermalCrackWarning);
-      if (
-        crackWarningActive &&
-        !this.crackWarningActive &&
-        this.time - this.lastCrackWarningSfxTime >= 1.5
-      ) {
-        this.audio.playThermalWarning();
-        this.lastCrackWarningSfxTime = this.time;
+      const gameActive = !this.batchWon && this.dom.mainMenuOverlay.classList.contains("hidden");
+      if (gameActive) {
+        this.particleBeams.updateThermalCracks(
+          dt,
+          this.batchElapsed,
+          Boolean(level.highPressure)
+        );
+        const crackWarningActive = Boolean(this.particleBeams.thermalCrackWarning);
+        if (
+          crackWarningActive &&
+          !this.crackWarningActive &&
+          this.time - this.lastCrackWarningSfxTime >= 1.5
+        ) {
+          this.audio.playThermalWarning();
+          this.lastCrackWarningSfxTime = this.time;
+        }
+        this.crackWarningActive = crackWarningActive;
+        this.renderer.updateFogParticles(
+          dt,
+          level.timeLimit ? this.batchElapsed / level.timeLimit : 0,
+          Boolean(level.highPressure)
+        );
       }
-      this.crackWarningActive = crackWarningActive;
-      this.renderer.updateFogParticles(
-        dt,
-        level.timeLimit ? this.batchElapsed / level.timeLimit : 0,
-        Boolean(level.highPressure)
-      );
-      if (level.highPressure) this.updateAlignmentUI();
+      if (level.highPressure) {
+        this.alignmentUiElapsed = (this.alignmentUiElapsed || 0) + dt;
+        if (this.alignmentUiElapsed >= 0.1) {
+          this.alignmentUiElapsed %= 0.1;
+          this.updateAlignmentUI();
+        }
+      }
       const timeLimit = level.timeLimit;
       if (!this.batchWon && Number.isFinite(timeLimit) && this.batchElapsed >= timeLimit) {
         this.onBatchFailed("timeout");
@@ -3499,7 +3507,7 @@
       ) {
         this.onBatchFailed("instability");
       }
-      this.updateVessels(dt);
+      if (gameActive && !this.batchWon) this.updateVessels(dt);
       this.updatePressureTimerUI();
       this.particles.update(dt);
       this.particleBeams.update(
@@ -3623,7 +3631,6 @@
       );
       const newBest = this.saveLevelScore(lvl.id, scoreResult);
       this.saveProgress(lvl.id, stars);
-      this.unlockNextLevel(lvl.id);
 
       this.dom.victoryTitle.textContent = `${lvl.title} Complete`;
       this.dom.victoryOptics.textContent = `${used} / ${lvl.par}`;
@@ -3642,16 +3649,20 @@
 
       this.dom.victoryNote.textContent = lvl.tutorial
         ? "Excellent work! You narrowed the parallel beam and guided it cleanly through the target aperture."
-        : stars === 3
-          ? "Flawless optical alignment achieved within master par."
-          : stars === 2
-            ? "Batch vitrified cleanly. Try fewer optics for 3 stars."
-            : "All vessels vitrified! Optimize your beam paths to reach par.";
+        : lvl.objective === "aperture"
+          ? `Aperture cleared with ${this.particleBeams.alignment.accuracy}% alignment.`
+          : stars === 3
+            ? "Flawless optical alignment achieved within master par."
+            : stars === 2
+              ? "Batch vitrified cleanly. Try fewer optics for 3 stars."
+              : "All vessels vitrified! Optimize your beam paths to reach par.";
 
       this.dom.nextBatchBtn.textContent =
         this.levelIndex < LEVELS.length - 1 ? "Next Batch ▶" : "View Kiln Folio";
-      this.dom.victoryNote.textContent =
-        `${this.dom.victoryNote.textContent} Alignment ${this.particleBeams.alignment.accuracy}% cleared the aperture.`;
+      if (lvl.objective === "aperture") {
+        this.dom.victoryNote.textContent =
+          `${this.dom.victoryNote.textContent} Alignment ${this.particleBeams.alignment.accuracy}% cleared the aperture.`;
+      }
 
       setTimeout(() => {
         if (this.batchWon) {
@@ -3933,10 +3944,11 @@
         const unlocked = this.isLevelUnlocked(idx);
         const bestScore = this.scoreRecords[lvl.id]?.score;
         const btn = document.createElement("button");
-        btn.className = `folio-item ${idx === this.levelIndex ? "current" : ""}${unlocked ? "" : " locked"}`;
+        btn.type = "button";
+        btn.className = `folio-item ${idx === this.levelIndex ? "current" : ""} ${unlocked ? "" : "locked"}`;
         btn.disabled = !unlocked;
         btn.setAttribute("aria-label", unlocked
-          ? `Level ${idx + 1}: ${lvl.title}${Number.isFinite(bestScore) ? `, best score ${bestScore}` : ", no score yet"}`
+          ? `Level ${idx + 1}: ${lvl.title}${bestScore ? `, best score ${bestScore}` : ""}`
           : `Level ${idx + 1}: ${lvl.title}, locked. Complete the previous level to unlock.`);
         const starsHtml = [1, 2, 3]
           .map((n) => `<span class="${n <= earned ? "on" : ""}">★</span>`)
@@ -3947,10 +3959,16 @@
             <div class="folio-item-num">BATCH ${ROMAN_NUMERALS[idx] || lvl.id} · PAR ${lvl.par}</div>
             <div class="folio-item-name">${lvl.title}</div>
             <div class="folio-item-sub">${unlocked
-              ? `Unlocked · Best: ${Number.isFinite(bestScore) ? bestScore.toLocaleString() : "—"}`
-              : "Locked · Complete the previous batch"}</div>
+              ? bestScore
+                ? `Best score ${bestScore.toLocaleString()}`
+                : lvl.objective === "aperture"
+                  ? "Beam aperture challenge"
+                  : `${lvl.vessels.length} Vessel${lvl.vessels.length === 1 ? "" : "s"}`
+              : "Locked · Complete the previous level"}</div>
           </div>
-          <div class="folio-item-status">${unlocked ? starsHtml : "🔒"}</div>
+          <div class="folio-item-results">
+            ${unlocked ? `<span class="folio-stars">${starsHtml}</span>` : '<span class="folio-lock" aria-hidden="true">🔒</span>'}
+          </div>
         `;
         btn.addEventListener("click", () => {
           if (!this.isLevelUnlocked(idx)) return;
