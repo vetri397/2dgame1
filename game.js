@@ -297,7 +297,9 @@
       ];
       this.nodes = [];
       this.obstacles = [];
+      this.thermalCracks = [];
       this.rayParticles = [];
+      this.crackDamageDuration = 0.85;
 
       this.segmentMotes = [];
       this.maxSegmentMotes = 110;
@@ -351,6 +353,7 @@
         x: leftX + node.x * spanX,
         y: topY + node.y * spanY
       }));
+      this.thermalCracks = [];
       this.updateRayGeometry();
     }
 
@@ -402,6 +405,131 @@
         if (entry > exit) return null;
       }
       return exit < 0 ? null : Math.max(0, entry);
+    }
+
+    pointSegmentDistanceSquared(point, start, end) {
+      const dx = end.x - start.x;
+      const dy = end.y - start.y;
+      const lengthSquared = dx * dx + dy * dy;
+      const t = lengthSquared === 0
+        ? 0
+        : Math.max(0, Math.min(1, ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared));
+      const nearestX = start.x + t * dx;
+      const nearestY = start.y + t * dy;
+      return (point.x - nearestX) ** 2 + (point.y - nearestY) ** 2;
+    }
+
+    segmentIntersection(a, b, c, d) {
+      const rx = b.x - a.x;
+      const ry = b.y - a.y;
+      const sx = d.x - c.x;
+      const sy = d.y - c.y;
+      const denominator = rx * sy - ry * sx;
+      if (Math.abs(denominator) < 1e-8) return null;
+      const cx = c.x - a.x;
+      const cy = c.y - a.y;
+      const t = (cx * sy - cy * sx) / denominator;
+      const u = (cx * ry - cy * rx) / denominator;
+      if (t < 0 || t > 1 || u < 0 || u > 1) return null;
+      return { x: a.x + rx * t, y: a.y + ry * t };
+    }
+
+    rayIntersectsCrack(ray, points) {
+      if (!ray.length || points.length < 2) return null;
+      const radiusSquared = 25;
+      for (let i = 1; i < points.length; i++) {
+        const start = points[i - 1];
+        const end = points[i];
+        const intersection = this.segmentIntersection(ray.start, ray.end, start, end);
+        if (intersection) return { ...intersection, distance: 0 };
+        if (
+          this.pointSegmentDistanceSquared(ray.start, start, end) <= radiusSquared ||
+          this.pointSegmentDistanceSquared(ray.end, start, end) <= radiusSquared ||
+          this.pointSegmentDistanceSquared(start, ray.start, ray.end) <= radiusSquared ||
+          this.pointSegmentDistanceSquared(end, ray.start, ray.end) <= radiusSquared
+        ) {
+          return {
+            x: (start.x + end.x) * 0.5,
+            y: (start.y + end.y) * 0.5,
+            distance: 0
+          };
+        }
+      }
+      return null;
+    }
+
+    createThermalCrackPoints(baseX, definition) {
+      const { topY, bottomY } = this.bounds;
+      const height = bottomY - topY;
+      const startY = topY + height * definition.start;
+      const length = height * definition.length;
+      return Array.from({ length: 9 }, (_, index) => {
+        const fraction = index / 8;
+        const y = startY + length * fraction;
+        const kink = index === 0 || index === 8 ? 0 : (index % 2 ? -1 : 1) * definition.kink;
+        return {
+          x: baseX + fraction * definition.tilt + kink,
+          y
+        };
+      });
+    }
+
+    updateThermalCracks(dt, elapsed, enabled) {
+      if (!enabled) {
+        this.thermalCracks = [];
+        this.thermalCrackWarning = false;
+        for (const ray of this.rays) {
+          ray.crackDamageRemaining = 0;
+          ray.crackDamaged = false;
+          ray.crackImpact = null;
+        }
+        this.updateRayGeometry();
+        return;
+      }
+
+      const { leftX, rightX } = this.bounds;
+      const span = rightX - leftX;
+      const warningLead = 0.9;
+      const definitions = [
+        { phase: 0.4, period: 9.2, start: 0.08, length: 0.68, tilt: 48, kink: 15 },
+        { phase: 3.5, period: 10.1, start: 0.36, length: 0.57, tilt: -55, kink: 18 },
+        { phase: 6.3, period: 11.4, start: 0.16, length: 0.54, tilt: 62, kink: 13 }
+      ];
+      let warning = false;
+      this.thermalCracks = definitions.map((definition) => {
+        const travel = span + 180;
+        const progress = ((elapsed + definition.phase) % definition.period) / definition.period;
+        const baseX = leftX - 90 + progress * travel;
+        const points = this.createThermalCrackPoints(baseX, definition);
+        const warningPoints = this.createThermalCrackPoints(
+          baseX + travel * warningLead / definition.period,
+          definition
+        );
+        const active = points.some((point) => point.x >= leftX && point.x <= rightX);
+        const warns = warningPoints.some((point) => point.x >= leftX && point.x <= rightX) &&
+          this.rays.some((ray) => this.rayIntersectsCrack(ray, warningPoints));
+        warning = warning || warns;
+        return { points, warningPoints, active, warns };
+      });
+
+      for (const ray of this.rays) {
+        ray.crackDamageRemaining = Math.max(0, (ray.crackDamageRemaining || 0) - dt);
+        let impact = null;
+        for (const crack of this.thermalCracks) {
+          if (!crack.active) continue;
+          impact = this.rayIntersectsCrack(ray, crack.points);
+          if (impact) break;
+        }
+        if (impact) {
+          ray.crackDamageRemaining = this.crackDamageDuration;
+          ray.crackImpact = impact;
+        } else if (ray.crackDamageRemaining === 0) {
+          ray.crackImpact = null;
+        }
+        ray.crackDamaged = ray.crackDamageRemaining > 0;
+      }
+      this.thermalCrackWarning = warning;
+      this.updateRayGeometry();
     }
 
     moveNodeTo(index, x, y) {
@@ -489,11 +617,14 @@
       const apertureRayYs = [];
       const rayRadius = 2.1;
       let obstacleCollisions = 0;
+      let crackHits = 0;
       this.nodeCollisions = [0, 0];
 
       for (const ray of this.rays) {
         ray.dx = dx;
         ray.dy = dy;
+        ray.crackDamaged = (ray.crackDamageRemaining || 0) > 0;
+        if (ray.crackDamaged) crackHits++;
         const offset = (ray.frac - 0.5) * 2 * halfWidth;
         const px = center.x + normalX * offset;
         const py = center.y + normalY * offset;
@@ -591,13 +722,15 @@
       const centerScore = Math.max(0, 1 - targetOffset / (apertureHeight * 1.5));
       const widthScore = Math.min(1, apertureHeight / beamWidth);
       const pathScore = obstacleCollisions === 0 && apertureRayYs.length === this.rays.length ? 1 : 0;
+      const stability = Math.max(0, 100 - crackHits * 32);
       const accuracy = Math.round(
-        parallelScore * angleScore * centerScore * widthScore * pathScore * 100
+        parallelScore * angleScore * centerScore * widthScore * pathScore * stability
       );
       const passesAperture =
         apertureRayYs.length === this.rays.length &&
         beamTop >= apertureTop &&
-        beamBottom <= apertureBottom;
+        beamBottom <= apertureBottom &&
+        crackHits === 0;
 
       this.alignment = {
         accuracy,
@@ -610,6 +743,9 @@
         rayCount: this.rays.length,
         beamRadius: rayRadius,
         obstacleCollisions,
+        crackHits,
+        stability,
+        crackWarning: Boolean(this.thermalCrackWarning),
         nodeCollisions: [...this.nodeCollisions],
         passesAperture,
         label: passesAperture && accuracy >= 90
@@ -786,6 +922,18 @@
           ctx.moveTo(xStart, yStart);
           ctx.lineTo(xEnd, yEnd);
           ctx.stroke();
+        }
+
+        if (ray.crackDamaged && ray.crackImpact) {
+          const impact = ray.crackImpact;
+          ctx.globalCompositeOperation = "lighter";
+          ctx.shadowColor = "#ff492f";
+          ctx.shadowBlur = 16;
+          ctx.fillStyle = `rgba(255, 74, 42, ${0.62 + 0.25 * Math.sin(time * 16)})`;
+          ctx.beginPath();
+          ctx.arc(impact.x, impact.y, 5 + 2 * Math.sin(time * 12), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.shadowBlur = 0;
         }
 
         for (const p of this.rayParticles) {
@@ -1396,7 +1544,12 @@
       }
       this.particles.draw(ctx);
       if (state.highPressure) {
-        this.drawHighPressureEffects(ctx, state.time, state.pressure);
+        this.drawHighPressureEffects(
+          ctx,
+          state.time,
+          state.pressure,
+          this.particleBeams.thermalCracks
+        );
       }
 
       ctx.restore();
@@ -1519,7 +1672,7 @@
       ctx.restore();
     }
 
-    drawHighPressureEffects(ctx, time, pressure) {
+    drawHighPressureEffects(ctx, time, pressure, thermalCracks = []) {
       const x = this.originX;
       const y = this.originY;
       const width = this.cellSize * GRID_COLS;
@@ -1531,27 +1684,44 @@
       ctx.clip();
 
       ctx.globalCompositeOperation = "screen";
-      for (let i = 0; i < 3; i++) {
-        const cycle = (time * (34 + i * 7) + i * width * 0.72) % (width * 2);
-        const startX = x - width + cycle;
-        ctx.beginPath();
-        for (let point = 0; point <= 12; point++) {
-          const py = y + (height * point) / 12;
-          const wobble = Math.sin(point * 1.7 + time * 1.8 + i * 2.2) * 17;
-          const kink = point % 2 === 0 ? 5 : -5;
-          const px = startX + wobble + kink;
-          if (point === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
+      for (let index = 0; index < thermalCracks.length; index++) {
+        const crack = thermalCracks[index];
+        if (crack.active) {
+          ctx.beginPath();
+          crack.points.forEach((point, pointIndex) => {
+            if (pointIndex === 0) ctx.moveTo(point.x, point.y);
+            else ctx.lineTo(point.x, point.y);
+          });
+          ctx.strokeStyle = `rgba(255, ${78 + index * 24}, 38, ${0.55 + intensity * 0.28})`;
+          ctx.lineWidth = 6;
+          ctx.shadowColor = "#ff3d20";
+          ctx.shadowBlur = 18;
+          ctx.stroke();
+          ctx.strokeStyle = `rgba(255, 196, 106, ${0.8 + intensity * 0.15})`;
+          ctx.lineWidth = 1.8;
+          ctx.shadowBlur = 7;
+          ctx.stroke();
         }
-        ctx.strokeStyle = `rgba(255, ${96 + i * 18}, 57, ${0.22 + intensity * 0.22})`;
-        ctx.lineWidth = 5;
-        ctx.shadowColor = "#ff552e";
-        ctx.shadowBlur = 13;
-        ctx.stroke();
-        ctx.strokeStyle = `rgba(255, 218, 147, ${0.34 + intensity * 0.25})`;
-        ctx.lineWidth = 1.2;
-        ctx.shadowBlur = 0;
-        ctx.stroke();
+
+        if (crack.warns) {
+          ctx.beginPath();
+          crack.warningPoints.forEach((point, pointIndex) => {
+            if (pointIndex === 0) ctx.moveTo(point.x, point.y);
+            else ctx.lineTo(point.x, point.y);
+          });
+          ctx.setLineDash([6, 5]);
+          ctx.strokeStyle = `rgba(255, 174, 64, ${0.62 + 0.25 * Math.sin(time * 8)})`;
+          ctx.lineWidth = 2.5;
+          ctx.shadowColor = "#ff9b35";
+          ctx.shadowBlur = 12;
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = "#ffd184";
+          ctx.font = "700 10px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("CRACK WARNING", crack.warningPoints[4].x, crack.warningPoints[4].y - 10);
+        }
       }
 
       const fogAlpha = 0.015 + intensity * 0.13;
@@ -2536,11 +2706,12 @@
       this.dom.victoryOverlay.classList.add("hidden");
       this.dom.failureOverlay.classList.add("hidden");
       this.recomputeBeams();
-      this.dom.toolDock.classList.toggle("hidden", Boolean(lvl.tutorial));
-      this.dom.controlsBanner.classList.toggle("hidden", Boolean(lvl.tutorial));
-      this.dom.tutorialControls.classList.toggle("hidden", !lvl.tutorial);
-      this.dom.vesselPanel.classList.toggle("hidden", Boolean(lvl.tutorial));
-      this.dom.chemistryPanel.classList.toggle("hidden", Boolean(lvl.tutorial));
+      const apertureChallenge = lvl.objective === "aperture";
+      this.dom.toolDock.classList.toggle("hidden", apertureChallenge);
+      this.dom.controlsBanner.classList.toggle("hidden", apertureChallenge);
+      this.dom.tutorialControls.classList.toggle("hidden", !apertureChallenge);
+      this.dom.vesselPanel.classList.toggle("hidden", apertureChallenge);
+      this.dom.chemistryPanel.classList.toggle("hidden", apertureChallenge);
       this.renderToolDock();
       this.updateHeaderUI();
       this.updateVesselTelemetry();
@@ -2980,17 +3151,22 @@
       this.dom.alignmentAccuracy.textContent = `${alignment.accuracy}%`;
       this.dom.alignmentMeter.setAttribute("aria-valuenow", String(alignment.accuracy));
       this.dom.alignmentMeterFill.style.width = `${alignment.accuracy}%`;
+      const crackStatus = alignment.crackHits
+        ? `Thermal damage: ${alignment.crackHits} ray${alignment.crackHits === 1 ? "" : "s"} · ${alignment.stability}% stability`
+        : alignment.crackWarning
+          ? "Crack warning · move clear"
+          : null;
       this.dom.alignmentDetails.textContent =
         `${this.particleBeams.rays.length} parallel rays · ` +
         `${alignment.raysThrough}/${alignment.rayCount} through aperture · ` +
         `${alignment.parallelismError.toFixed(2)}° spread · ` +
         `${alignment.angle.toFixed(1)}° off-axis · ` +
         `${alignment.beamWidth.toFixed(0)} / ${alignment.apertureHeight.toFixed(0)} px · ` +
-        `${alignment.obstacleCollisions
+        `${crackStatus || (alignment.obstacleCollisions
           ? `${alignment.obstacleCollisions} kiln obstacle hit${alignment.obstacleCollisions === 1 ? "" : "s"}`
           : alignment.passesAperture
             ? "Aperture clear"
-            : "Aperture missed"}`;
+            : "Aperture missed")}`;
     }
 
     updatePressureTimerUI() {
@@ -3110,6 +3286,13 @@
         this.batchElapsed += dt;
       }
 
+      const level = LEVELS[this.levelIndex];
+      this.particleBeams.updateThermalCracks(
+        dt,
+        this.batchElapsed,
+        Boolean(level.highPressure)
+      );
+      if (level.highPressure) this.updateAlignmentUI();
       this.updateVessels(dt);
       const timeLimit = LEVELS[this.levelIndex].timeLimit;
       if (!this.batchWon && Number.isFinite(timeLimit) && this.batchElapsed >= timeLimit) {
@@ -3137,9 +3320,9 @@
         tutorial: Boolean(LEVELS[this.levelIndex].tutorial),
         tutorialActive: this.tutorialActive,
         tutorialStep: this.tutorialStep,
-        highPressure: Boolean(LEVELS[this.levelIndex].highPressure),
-        pressure: LEVELS[this.levelIndex].timeLimit
-          ? Math.min(1, this.batchElapsed / LEVELS[this.levelIndex].timeLimit)
+        highPressure: Boolean(level.highPressure),
+        pressure: level.timeLimit
+          ? Math.min(1, this.batchElapsed / level.timeLimit)
           : 0,
         time: this.time
       });
@@ -3268,11 +3451,12 @@
       const lvl = LEVELS[this.levelIndex];
       this.dom.levelBadge.textContent = `LEVEL ${this.levelIndex + 1} / ${LEVELS.length}`;
       this.dom.levelTitle.textContent = lvl.title;
-      this.dom.toolDock.classList.toggle("hidden", Boolean(lvl.tutorial));
-      this.dom.controlsBanner.classList.toggle("hidden", Boolean(lvl.tutorial));
-      this.dom.tutorialControls.classList.toggle("hidden", !lvl.tutorial);
-      this.dom.vesselPanel.classList.toggle("hidden", Boolean(lvl.tutorial));
-      this.dom.chemistryPanel.classList.toggle("hidden", Boolean(lvl.tutorial));
+      const apertureChallenge = lvl.objective === "aperture";
+      this.dom.toolDock.classList.toggle("hidden", apertureChallenge);
+      this.dom.controlsBanner.classList.toggle("hidden", apertureChallenge);
+      this.dom.tutorialControls.classList.toggle("hidden", !apertureChallenge);
+      this.dom.vesselPanel.classList.toggle("hidden", apertureChallenge);
+      this.dom.chemistryPanel.classList.toggle("hidden", apertureChallenge);
       this.dom.prevLevelBtn.disabled = this.levelIndex === 0;
       this.dom.nextLevelBtn.disabled = this.levelIndex === LEVELS.length - 1;
       this.dom.undoBtn.disabled = this.undoStack.length === 0;
