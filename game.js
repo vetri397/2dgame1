@@ -331,6 +331,11 @@
       this.bounds.bottomY = bottomY;
       const spanX = rightX - leftX;
       const spanY = bottomY - topY;
+      this.aperture = {
+        x: rightX,
+        y: (topY + bottomY) * 0.5,
+        height: (spanY / GRID_ROWS) * 0.56
+      };
       this.nodes = this.nodeFractions.map((node) => ({
         x: leftX + node.x * spanX,
         y: topY + node.y * spanY
@@ -383,8 +388,11 @@
       const nodeDeltaX = this.nodes[1].x - this.nodes[0].x;
       const nodeDeltaY = this.nodes[1].y - this.nodes[0].y;
       const halfWidth = Math.max(7, Math.abs(nodeDeltaX * normalX + nodeDeltaY * normalY) * 0.5);
+      const directionAngle = Math.atan2(dy, dx);
 
       for (const ray of this.rays) {
+        ray.dx = dx;
+        ray.dy = dy;
         const offset = (ray.frac - 0.5) * 2 * halfWidth;
         const px = center.x + normalX * offset;
         const py = center.y + normalY * offset;
@@ -414,6 +422,48 @@
         ray.dy = dy;
         ray.length = Math.hypot(ray.end.x - ray.start.x, ray.end.y - ray.start.y);
       }
+
+      const rayAngles = this.rays.map((ray) => Math.atan2(ray.dy, ray.dx));
+      const meanAngle = Math.atan2(
+        rayAngles.reduce((sum, angle) => sum + Math.sin(angle), 0),
+        rayAngles.reduce((sum, angle) => sum + Math.cos(angle), 0)
+      );
+      const parallelismError = Math.max(
+        0,
+        ...rayAngles.map((angle) => Math.abs(Math.atan2(
+          Math.sin(angle - meanAngle),
+          Math.cos(angle - meanAngle)
+        )))
+      ) * (180 / Math.PI);
+      const targetY = Math.abs(dx) < 1e-4
+        ? Infinity
+        : center.y + ((rightX - center.x) * dy) / dx;
+      const targetOffset = Math.abs(targetY - this.aperture.y);
+      const beamWidth = (2 * halfWidth) / Math.max(Math.abs(dx), 1e-4);
+      const apertureHeight = this.aperture.height;
+      const parallelScore = Math.max(0, 1 - parallelismError / 5);
+      const angleScore = Math.max(0, 1 - (Math.abs(directionAngle) * 180 / Math.PI) / 10);
+      const centerScore = Math.max(0, 1 - targetOffset / (apertureHeight * 1.5));
+      const widthScore = Math.min(1, apertureHeight / beamWidth);
+      const accuracy = Math.round(parallelScore * angleScore * centerScore * widthScore * 100);
+      const passesAperture =
+        Number.isFinite(targetY) &&
+        targetOffset + beamWidth * 0.5 <= apertureHeight * 0.5;
+
+      this.alignment = {
+        accuracy,
+        angle: Math.abs(directionAngle * 180 / Math.PI),
+        parallelismError,
+        targetOffset,
+        beamWidth,
+        apertureHeight,
+        passesAperture,
+        label: passesAperture && accuracy >= 90
+          ? "Perfect Alignment"
+          : passesAperture && accuracy >= 55
+            ? "Good Alignment"
+            : "Poor Alignment"
+      };
     }
 
     clearSegmentMotes() {
@@ -484,6 +534,25 @@
 
     drawGoldenRays(ctx, time) {
       ctx.save();
+      const { x: targetX, y: targetY, height: apertureHeight } = this.aperture;
+      const apertureColor = this.alignment.passesAperture ? "#67e6a3" : "#e6b964";
+      ctx.fillStyle = "rgba(24, 15, 10, 0.96)";
+      ctx.strokeStyle = apertureColor;
+      ctx.lineWidth = 2;
+      ctx.fillRect(targetX - 7, targetY - apertureHeight * 0.5 - 8, 14, apertureHeight + 16);
+      ctx.strokeRect(targetX - 7, targetY - apertureHeight * 0.5 - 8, 14, apertureHeight + 16);
+      ctx.fillStyle = this.alignment.passesAperture
+        ? "rgba(103, 230, 163, 0.25)"
+        : "rgba(255, 215, 120, 0.25)";
+      ctx.fillRect(targetX - 3, targetY - apertureHeight * 0.5, 6, apertureHeight);
+      ctx.strokeStyle = apertureColor;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(targetX - 8, targetY - apertureHeight * 0.5);
+      ctx.lineTo(targetX + 8, targetY - apertureHeight * 0.5);
+      ctx.moveTo(targetX - 8, targetY + apertureHeight * 0.5);
+      ctx.lineTo(targetX + 8, targetY + apertureHeight * 0.5);
+      ctx.stroke();
 
       for (const ray of this.rays) {
         if (!ray.length) continue;
@@ -568,26 +637,26 @@
           const px = start.x + (end.x - start.x) * along - ray.dy * p.yOffset;
           const py = start.y + (end.y - start.y) * along + ray.dx * p.yOffset +
             Math.sin(time * p.freq + p.phase) * p.amp;
-        const edgeFade = Math.min(1, p.fracX * 8) * Math.min(1, (1 - p.fracX) * 5);
-        const a = p.alpha * edgeFade;
-        if (a <= 0.01) continue;
+          const edgeFade = Math.min(1, p.fracX * 8) * Math.min(1, (1 - p.fracX) * 5);
+          const a = p.alpha * edgeFade;
+          if (a <= 0.01) continue;
 
-        const tailX = px - ray.dx * p.tail;
-        const tailY = py - ray.dy * p.tail;
-        const tailGrad = ctx.createLinearGradient(tailX, tailY, px, py);
-        tailGrad.addColorStop(0, "rgba(255, 195, 65, 0)");
-        tailGrad.addColorStop(1, `rgba(255, 235, 150, ${a * 0.72})`);
-        ctx.strokeStyle = tailGrad;
-        ctx.lineWidth = p.size * 0.9;
-        ctx.beginPath();
-        ctx.moveTo(tailX, tailY);
-        ctx.lineTo(px, py);
-        ctx.stroke();
+          const tailX = px - ray.dx * p.tail;
+          const tailY = py - ray.dy * p.tail;
+          const tailGrad = ctx.createLinearGradient(tailX, tailY, px, py);
+          tailGrad.addColorStop(0, "rgba(255, 195, 65, 0)");
+          tailGrad.addColorStop(1, `rgba(255, 235, 150, ${a * 0.72})`);
+          ctx.strokeStyle = tailGrad;
+          ctx.lineWidth = p.size * 0.9;
+          ctx.beginPath();
+          ctx.moveTo(tailX, tailY);
+          ctx.lineTo(px, py);
+          ctx.stroke();
 
-        ctx.fillStyle = `rgba(255, 248, 206, ${a})`;
-        ctx.beginPath();
-        ctx.arc(px, py, p.size, 0, Math.PI * 2);
-        ctx.fill();
+          ctx.fillStyle = `rgba(255, 248, 206, ${a})`;
+          ctx.beginPath();
+          ctx.arc(px, py, p.size, 0, Math.PI * 2);
+          ctx.fill();
         }
       }
 
@@ -1979,6 +2048,11 @@
         levelTitle: document.getElementById("levelTitle"),
         opticsUsedVal: document.getElementById("opticsUsedVal"),
         opticsParVal: document.getElementById("opticsParVal"),
+        alignmentStatus: document.getElementById("alignmentStatus"),
+        alignmentAccuracy: document.getElementById("alignmentAccuracy"),
+        alignmentMeter: document.getElementById("alignmentMeter"),
+        alignmentMeterFill: document.getElementById("alignmentMeterFill"),
+        alignmentDetails: document.getElementById("alignmentDetails"),
         prevLevelBtn: document.getElementById("prevLevelBtn"),
         nextLevelBtn: document.getElementById("nextLevelBtn"),
         folioBtn: document.getElementById("folioBtn"),
@@ -2053,6 +2127,7 @@
       const resize = () => {
         const rect = this.canvasFrame.getBoundingClientRect();
         this.renderer.resize(rect.width, rect.height);
+        this.updateAlignmentUI();
       };
       if (typeof ResizeObserver !== "undefined") {
         new ResizeObserver(resize).observe(this.canvasFrame);
@@ -2265,6 +2340,7 @@
         if (controlNode !== -1) {
           this.selectedControlNode = controlNode;
           this.controlNodeDrag = controlNode;
+          this.canvas.style.cursor = "grabbing";
           this.canvas.focus({ preventScroll: true });
           this.canvas.setPointerCapture(e.pointerId);
           return;
@@ -2310,14 +2386,20 @@
         this.hoverCell = this.renderer.screenToCell(e.clientX, e.clientY);
 
         if (this.controlNodeDrag !== null) {
+          this.canvas.style.cursor = "grabbing";
           this.particleBeams.moveNodeTo(
             this.controlNodeDrag,
             e.clientX - rect.left,
             e.clientY - rect.top
           );
+          this.updateAlignmentUI();
           this.updateInspector();
           return;
         }
+        this.canvas.style.cursor =
+          this.particleBeams.hitTestNode(e.clientX - rect.left, e.clientY - rect.top) !== -1
+            ? "grab"
+            : "crosshair";
 
         if (this.dragState) {
           const dist = Math.hypot(e.clientX - this.dragState.startX, e.clientY - this.dragState.startY);
@@ -2333,6 +2415,7 @@
       this.canvas.addEventListener("pointerup", (e) => {
         if (this.controlNodeDrag !== null) {
           this.controlNodeDrag = null;
+          this.canvas.style.cursor = "grab";
           return;
         }
         if (!this.dragState) return;
@@ -2363,10 +2446,12 @@
       this.canvas.addEventListener("pointercancel", () => {
         this.controlNodeDrag = null;
         this.dragState = null;
+        this.canvas.style.cursor = "crosshair";
       });
 
       this.canvas.addEventListener("pointerleave", () => {
         this.hoverCell = null;
+        if (this.controlNodeDrag === null) this.canvas.style.cursor = "crosshair";
         this.updateInspector();
       });
 
@@ -2385,6 +2470,7 @@
           };
           const [dx, dy] = moves[k];
           this.particleBeams.moveNodeBy(this.selectedControlNode, dx, dy);
+          this.updateAlignmentUI();
           e.preventDefault();
         } else if (document.activeElement === this.canvas && (k === "[" || k === "]")) {
           this.selectedControlNode = k === "[" ? 0 : 1;
@@ -2512,6 +2598,27 @@
         this.toolOrientation[this.selectedTool] = ((this.toolOrientation[this.selectedTool] || 0) + 1) % maxO;
         this.audio.playRotate();
       }
+    }
+
+    updateAlignmentUI() {
+      if (!this.dom || !this.particleBeams.alignment) return;
+      const alignment = this.particleBeams.alignment;
+      const statusClass = alignment.label === "Perfect Alignment"
+        ? "perfect"
+        : alignment.label === "Good Alignment"
+          ? "good"
+          : "poor";
+      this.dom.alignmentStatus.textContent = alignment.label;
+      this.dom.alignmentStatus.className = `alignment-status ${statusClass}`;
+      this.dom.alignmentAccuracy.textContent = `${alignment.accuracy}%`;
+      this.dom.alignmentMeter.setAttribute("aria-valuenow", String(alignment.accuracy));
+      this.dom.alignmentMeterFill.style.width = `${alignment.accuracy}%`;
+      this.dom.alignmentDetails.textContent =
+        `${this.particleBeams.rays.length} parallel rays · ` +
+        `${alignment.parallelismError.toFixed(2)}° spread · ` +
+        `${alignment.angle.toFixed(1)}° off-axis · ` +
+        `${alignment.beamWidth.toFixed(0)} / ${alignment.apertureHeight.toFixed(0)} px · ` +
+        `${alignment.passesAperture ? "Aperture clear" : "Aperture missed"}`;
     }
 
     selectTool(type) {

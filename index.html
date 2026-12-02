@@ -121,6 +121,29 @@
 
       <!-- Right Telemetry & Chemistry Panel -->
       <aside class="telemetry-panel">
+        <div class="panel-card alignment-card" aria-live="polite">
+          <div class="panel-header">
+            <h3>Beam Alignment</h3>
+            <span id="alignmentStatus" class="alignment-status poor">Poor Alignment</span>
+          </div>
+          <div class="alignment-score-row">
+            <span>Alignment accuracy</span>
+            <strong id="alignmentAccuracy">0%</strong>
+          </div>
+          <div
+            id="alignmentMeter"
+            class="alignment-meter"
+            role="meter"
+            aria-label="Beam alignment accuracy"
+            aria-valuemin="0"
+            aria-valuemax="100"
+            aria-valuenow="0"
+          >
+            <span id="alignmentMeterFill" class="alignment-meter-fill"></span>
+          </div>
+          <p id="alignmentDetails" class="alignment-details">Adjust nodes A and B to fit the parallel rays through the target aperture.</p>
+        </div>
+
         <div class="panel-card">
           <div class="panel-header">
             <h3>Batch Vessels</h3>
@@ -367,7 +390,7 @@
         </div>
         <div class="codex-item">
           <h4>Beam Collimator Nodes (A / B)</h4>
-          <p>Drag the two kiln nodes to aim the golden beam with their midpoint and set its width with their separation. Every ray stays parallel. Focus the board and use the arrow keys to move the selected node; <kbd>[</kbd> and <kbd>]</kbd> select A or B.</p>
+          <p>Drag the two kiln nodes to aim the golden beam with their midpoint and set its width with their separation. Keep the parallel rays centered and narrow enough to pass through the target aperture for Good or Perfect Alignment. Focus the board and use the arrow keys to move the selected node; <kbd>[</kbd> and <kbd>]</kbd> select A or B.</p>
         </div>
         <div class="codex-item">
           <h4>Oxide Mixer ( ▲ ▶ ▼ ◀ )</h4>
